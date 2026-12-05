@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head><meta name="theme-color" content="#123d33"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Bryggeriet"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="ikon-180.png"><link rel="icon" type="image/png" href="ikon-192.png"><script>if('serviceWorker' in navigator){addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bryggeriet</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Nunito:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: varm, lekfull kvarterspub, kvällsljus
+   IDEA: en emaljskylt och en bardisk, du står bakom kranarna
+   PICTURE: pubscen med kopparpanna, hyllor och gäster som pratbubblar sina önskemål
+   COLOUR/TYPE: flaskgrön kakel, koppar, skumvitt; Alfa Slab One + Nunito
+   LAYOUT: spelplan överst, morgonpanel under; staplas på mobil */
+:root{color-scheme:dark;--bg:#123d33;--tile:#17493d;--ink:#f6efe2;--soft:#b9cfc4;--cu:#d0773a;--cu2:#f0a35e;--wood:#5b3520;--wood2:#7a4a2c;--foam:#fffaf0;--bad:#ff6f59;--ok:#8fe08a;--card:#0e3129}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Nunito,system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--cu2);outline-offset:2px}
+.wrap{max-width:1000px;margin:0 auto;padding:12px max(3vw,10px) 40px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-bottom:10px}
+h1{font:400 clamp(26px,5vw,38px)/1.05 'Alfa Slab One',serif;margin:0;color:var(--cu2);letter-spacing:.5px}
+.stats{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.st{background:var(--card);border-radius:10px;padding:4px 10px;font-weight:800;white-space:nowrap;font-size:15px}
+.st small{color:var(--soft);font-weight:700;margin-right:4px}
+.scene{position:relative;border-radius:18px;overflow:hidden;background:var(--tile);box-shadow:0 10px 30px #0006;aspect-ratio:16/8.5;min-height:300px}
+.scene>svg.bgart{position:absolute;inset:0;width:100%;height:100%}
+.timer{position:absolute;left:0;top:0;height:6px;background:var(--cu2);width:0;transition:width .2s linear;z-index:3}
+.queue{position:absolute;left:12px;top:14px;background:#0008;padding:3px 10px;border-radius:20px;font-size:14px;font-weight:700;z-index:3}
+.note{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:#0009;padding:3px 12px;border-radius:20px;font-size:14px;opacity:0;transition:opacity .4s;white-space:nowrap;max-width:70%;overflow:hidden;text-overflow:ellipsis;z-index:3;pointer-events:none}
+.note.show{opacity:1}
+.seats{position:absolute;left:4%;right:4%;bottom:31%;display:flex;justify-content:space-around;align-items:flex-end;height:58%}
+.seat{flex:1;max-width:150px;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;position:relative}
+.cust{background:none;border:0;padding:0;display:flex;flex-direction:column;align-items:center;width:100%;animation:in .35s ease-out}
+.cust svg{width:min(70px,16vw);height:auto;display:block}
+.cust.sel .bub{box-shadow:0 0 0 3px var(--cu2)}
+.bub{background:var(--foam);color:#2a1a10;border-radius:12px;padding:5px 6px;display:flex;flex-wrap:wrap;gap:3px;justify-content:center;margin-bottom:4px;position:relative;font-size:12px;font-weight:800;line-height:1.1}
+.bub:after{content:'';position:absolute;bottom:-6px;left:50%;margin-left:-6px;border:6px solid transparent;border-top-color:var(--foam);border-bottom:0}
+.chip{padding:2px 6px;border-radius:8px;background:#efe3cc;white-space:nowrap}
+.pat{width:70%;height:6px;border-radius:3px;background:#0005;margin-top:3px;overflow:hidden}
+.pat i{display:block;height:100%;background:var(--ok);transition:width .2s linear}
+.float{position:absolute;bottom:60%;font-weight:800;font-size:18px;animation:up .9s ease-out forwards;pointer-events:none;text-shadow:0 2px 4px #000a}
+@keyframes up{to{transform:translateY(-40px);opacity:0}}
+@keyframes in{from{transform:translateY(20px);opacity:0}}
+@keyframes out{to{transform:translateX(40px);opacity:0}}
+.counter{position:absolute;left:0;right:0;bottom:0;height:31%;background:linear-gradient(var(--wood2),var(--wood) 18%,#3e2416);border-top:6px solid #a0643a;display:flex;align-items:center;justify-content:center;gap:clamp(4px,1.5vw,12px);padding:6px}
+.tap{background:#00000040;border:2px solid #0000;border-radius:12px;padding:4px 8px;display:flex;flex-direction:column;align-items:center;gap:1px;min-width:62px;max-width:120px;min-height:44px}
+.tap:hover:not(:disabled){border-color:var(--cu2)}
+.tap:disabled{opacity:.35;cursor:default}
+.tap b{font-size:12px;line-height:1.1;text-align:center}
+.tap span{font-size:12px;color:var(--soft)}
+.tap svg{width:26px;height:34px}
+.empty{color:var(--soft);font-size:14px;text-align:center}
+.overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#0007;z-index:5;padding:12px}
+.card{background:var(--card);border-radius:16px;padding:18px 20px;max-width:420px;width:100%;box-shadow:0 10px 30px #0008}
+.card h2{font:400 26px/1.1 'Alfa Slab One',serif;margin:0 0 8px;color:var(--cu2)}
+.card p{margin:6px 0;color:var(--soft)}
+.rows div{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid #ffffff14}
+.rows div span:last-child{font-weight:800;white-space:nowrap}
+.big{background:var(--cu);border:0;border-radius:12px;padding:12px 20px;font-weight:800;font-size:17px;min-height:48px;color:#fff;box-shadow:0 4px 0 #8c4a1e}
+.big:active{transform:translateY(2px);box-shadow:0 2px 0 #8c4a1e}
+.big:disabled{opacity:.5}
+.panel{margin-top:14px;display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px}
+.box{background:var(--card);border-radius:16px;padding:14px}
+.box h3{margin:0 0 8px;font:400 19px/1.1 'Alfa Slab One',serif;color:var(--cu2)}
+.fc{font-size:15px;color:var(--soft);margin:0 0 4px}
+.fc b{color:var(--ink)}
+.tanks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.tank{background:#ffffff0d;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.tank h4{margin:0;font-size:15px}
+.tank .meta{font-size:13px;color:var(--soft)}
+.seg{display:flex;flex-wrap:wrap;gap:4px}
+.seg button{border:0;border-radius:8px;padding:6px 8px;background:#ffffff14;font-size:13px;font-weight:700;min-height:34px}
+.seg button.on{background:var(--cu);color:#fff}
+.sm{border:0;border-radius:10px;padding:8px 10px;background:#ffffff1f;font-weight:800;font-size:14px;min-height:40px}
+.sm.pri{background:var(--cu);color:#fff}
+.sm:disabled{opacity:.4;cursor:default}
+.upg{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #ffffff14}
+.upg div{font-size:14px}.upg small{display:block;color:var(--soft)}
+.price{display:flex;align-items:center;gap:10px;margin:8px 0}
+.price input{flex:1;accent-color:var(--cu)}
+.goal{height:10px;border-radius:5px;background:#ffffff1a;overflow:hidden;margin:6px 0 2px}
+.goal i{display:block;height:100%;background:var(--ok)}
+.openrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.hint{font-size:13px;color:var(--soft)}
+.hide{display:none!important}
+@media(max-width:700px){.panel{grid-template-columns:minmax(0,1fr)}.scene{aspect-ratio:auto;height:min(78vw,420px)}.bub{font-size:11px}.tap{min-width:54px;padding:3px 5px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Bryggeriet</h1>
+  <div class="stats">
+    <div class="st"><small>Vecka</small><span id="sWeek">1</span> · <small>dag</small><span id="sDay">1</span></div>
+    <div class="st"><small>Kassa</small><span id="sCash">0</span> kr</div>
+    <div class="st"><small>Rykte</small><span id="sRep">0</span></div>
+  </div>
+</header>
+
+<div class="scene" id="scene">
+  <svg class="bgart" viewBox="0 0 800 425" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <pattern id="tl" width="40" height="20" patternUnits="userSpaceOnUse"><rect width="40" height="20" fill="#17493d"/><rect x="1" y="1" width="38" height="18" rx="2" fill="#1b5345"/><rect x="1" y="1" width="38" height="4" rx="2" fill="#226152"/></pattern>
+      <radialGradient id="lamp" cx=".5" cy="0" r=".9"><stop offset="0" stop-color="#ffd59a" stop-opacity=".35"/><stop offset="1" stop-color="#ffd59a" stop-opacity="0"/></radialGradient>
+      <linearGradient id="cu" x1="0" x2="1"><stop offset="0" stop-color="#8c4a1e"/><stop offset=".45" stop-color="#e59a5c"/><stop offset="1" stop-color="#9a5524"/></linearGradient>
+      <g id="bot"><rect x="-5" y="-26" width="10" height="26" rx="3"/><rect x="-2" y="-34" width="4" height="9"/></g>
+    </defs>
+    <rect width="800" height="425" fill="url(#tl)"/>
+    <rect x="0" y="0" width="800" height="70" fill="#0e3129"/>
+    <g fill="#5b3520"><rect x="40" y="120" width="250" height="10"/><rect x="40" y="185" width="250" height="10"/><rect x="510" y="120" width="250" height="10"/><rect x="510" y="185" width="250" height="10"/></g>
+    <g>
+      <use href="#bot" x="60" y="120" fill="#2f6b3a"/><use href="#bot" x="80" y="120" fill="#7a3a1a"/><use href="#bot" x="100" y="120" fill="#c48b2a"/><use href="#bot" x="125" y="120" fill="#2f6b3a"/><use href="#bot" x="150" y="120" fill="#4a2412"/><use href="#bot" x="180" y="120" fill="#c48b2a"/><use href="#bot" x="210" y="120" fill="#7a3a1a"/><use href="#bot" x="240" y="120" fill="#2f6b3a"/><use href="#bot" x="265" y="120" fill="#c48b2a"/>
+      <use href="#bot" x="70" y="185" fill="#4a2412"/><use href="#bot" x="95" y="185" fill="#c48b2a"/><use href="#bot" x="130" y="185" fill="#7a3a1a"/><use href="#bot" x="170" y="185" fill="#2f6b3a"/><use href="#bot" x="200" y="185" fill="#c48b2a"/><use href="#bot" x="250" y="185" fill="#4a2412"/>
+      <use href="#bot" x="530" y="120" fill="#c48b2a"/><use href="#bot" x="560" y="120" fill="#4a2412"/><use href="#bot" x="590" y="120" fill="#2f6b3a"/><use href="#bot" x="620" y="120" fill="#7a3a1a"/><use href="#bot" x="700" y="120" fill="#c48b2a"/><use href="#bot" x="730" y="120" fill="#2f6b3a"/>
+      <use href="#bot" x="540" y="185" fill="#7a3a1a"/><use href="#bot" x="580" y="185" fill="#c48b2a"/><use href="#bot" x="640" y="185" fill="#4a2412"/><use href="#bot" x="690" y="185" fill="#2f6b3a"/><use href="#bot" x="735" y="185" fill="#c48b2a"/>
+    </g>
+    <g transform="translate(400 40)">
+      <rect x="-90" y="0" width="180" height="46" rx="10" fill="#0b2a23" stroke="#d0773a" stroke-width="3"/>
+      <text x="0" y="31" text-anchor="middle" font-family="Alfa Slab One,serif" font-size="22" fill="#f0a35e">BRYGGERIET</text>
+    </g>
+    <g transform="translate(400 165)"><ellipse cx="0" cy="40" rx="62" ry="10" fill="#0003"/><path d="M-55 40 Q-60 -10 0 -20 Q60 -10 55 40 Z" fill="url(#cu)"/><rect x="-6" y="-40" width="12" height="22" fill="url(#cu)"/><path d="M6 -34 h40 v6 h-34" fill="#9a5524"/><ellipse cx="-20" cy="5" rx="8" ry="16" fill="#fff" opacity=".18"/></g>
+    <rect width="800" height="425" fill="url(#lamp)"/>
+  </svg>
+  <div class="timer" id="timer"></div>
+  <div class="queue hide" id="queue"></div>
+  <div class="note" id="note"></div>
+  <div class="seats" id="seats"></div>
+  <div class="counter" id="taps"></div>
+  <div class="overlay hide" id="ov"></div>
+</div>
+
+<div class="panel" id="panel">
+  <div class="box">
+    <h3>Morgon: brygg inför kvällen</h3>
+    <p class="fc">I kväll: <b id="fToday"></b></p>
+    <p class="fc">I morgon: <b id="fNext"></b></p>
+    <p class="hint">En brygd blir klar till nästa kväll och håller i tre kvällar.</p>
+    <div class="tanks" id="tanks"></div>
+  </div>
+  <div class="box">
+    <h3>Veckans mål</h3>
+    <p class="fc">Vinst denna vecka: <b id="gNow"></b> av <b id="gGoal"></b> kr</p>
+    <div class="goal"><i id="gBar"></i></div>
+    <p class="hint">Hyra och löner: <span id="rent"></span> kr per dag. Klarar du inte målet får du göra om veckan.</p>
+    <h3 style="margin-top:12px">Pris per glas</h3>
+    <div class="price"><input type="range" id="price" min="18" max="56" step="2"><b id="priceV"></b></div>
+    <p class="hint" id="priceHint"></p>
+    <h3 style="margin-top:12px">Bygg ut</h3>
+    <div id="upgs"></div>
+    <div class="openrow"><button class="big" id="open">Öppna puben</button></div>
+  </div>
+</div>
+</div>
+
+<script>
+{
+const $=s=>document.getElementById(s);
+const EX={'-':{n:'Ren',c:0,col:''},H:{n:'Honung',c:25,col:'#f2c14e'},B:{n:'Bär',c:30,col:'#c23a64'},K:{n:'Kaffe',c:35,col:'#6b4426'}};
+const UNL={'-':1,H:1,B:2,K:3};
+const BASE={LM:'Ljus lager',LB:'Pale ale',MM:'Porter',MB:'Mörk bitter'};
+const SFX={'-':'',H:' med honung',B:' med bär',K:' med kaffe'};
+const ATTR={m:{L:'Ljus',M:'Mörk'},h:{M:'Mild',B:'Besk'},x:{'-':'Ren',H:'Honung',B:'Bär',K:'Kaffe'}};
+const TR=[{t:'Kallt och blåsigt, mörka öl går hem',w:{m:'M'}},{t:'Sol och värme, ljust och milt',w:{m:'L',h:'M'}},{t:'Ölklubben kommer, de vill ha beskt',w:{h:'B'}},{t:'Marknadsdag, folk vill ha honung',w:{x:'H'},u:'H'},{t:'Bärfestival i parken',w:{x:'B'},u:'B'},{t:'Trötta studenter, kaffeöl är hett',w:{x:'K'},u:'K'},{t:'En vanlig kväll, blandad publik',w:{}}];
+const SKIN=['#f1c9a5','#e0a878','#c68642','#8d5524','#f5d6c0'],HAIR=['#2b1a10','#6b3e1e','#d9a441','#a33b1e','#888','#111'],SHIRT=['#3a6ea5','#c23a64','#e2b33c','#5a8a3c','#7a4aa0','#d0773a','#eee'];
+const DAYLEN=45,KEY='bryggeriet-v1';
+const rnd=a=>a[Math.floor(Math.random()*a.length)];
+const T=()=>({st:'empty',r:null,g:0,age:0,pick:{m:'L',h:'M',x:'-'}});
+const rname=r=>BASE[r.m+r.h]+SFX[r.x];
+const rent=w=>Math.round(70*Math.pow(1.3,w-1));
+const goal=w=>[300,600,1000,1500,2100][w-1]||2100+700*(w-5);
+const fair=()=>26+S.quality*5;
+const batchCost=r=>60+EX[r.x].c;
+const glasses=()=>12+S.quality*2;
+const upCost={tank:()=>Math.round(350*Math.pow(1.6,S.tanks.length-2)),q:()=>450*Math.pow(2,S.quality),seat:()=>Math.round(500*Math.pow(1.8,S.seats-2))};
+const exList=()=>Object.keys(EX).filter(k=>UNL[k]<=S.week);
+const trendPick=()=>{const ok=TR.filter(t=>!t.u||UNL[t.u]<=S.week);return TR.indexOf(rnd(ok))};
+function fresh(){const s={week:1,day:1,cash:300,rep:30,quality:0,seats:2,price:26,tanks:[T(),T()],tToday:6,tNext:0,wp:0,help:true};
+  s.tanks[0]={...T(),st:'ready',r:{m:'L',h:'M',x:'-'},g:12};s.tanks[1]={...T(),st:'ready',r:{m:'M',h:'M',x:'-'},g:12};return s}
+let S,snap,E=null;
+try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!S||!S.tanks)S=fresh();
+function setSnap(){const c={...S};delete c.weekSnap;snap=JSON.stringify(c);S.weekSnap=JSON.parse(snap)}
+if(S.weekSnap)snap=JSON.stringify(S.weekSnap);else setSnap();
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+
+let nt;function note(t){const n=$('note');n.textContent=t;n.classList.add('show');clearTimeout(nt);nt=setTimeout(()=>n.classList.remove('show'),2200)}
+function stats(){$('sWeek').textContent=S.week;$('sDay').textContent=S.day;$('sCash').textContent=Math.round(S.cash);$('sRep').textContent=Math.round(S.rep)}
+
+function glassSvg(r){const c=r.m==='L'?'#f2b632':'#4a2412';const x=EX[r.x].col;
+  return `<svg viewBox="0 0 26 34"><path d="M3 4h20l-2 28H5z" fill="#ffffff30" stroke="#fff8" stroke-width="1.5"/><path d="M4.5 10h17l-1.6 21H6.1z" fill="${c}"/><rect x="3.5" y="4" width="19" height="6" rx="2" fill="#fffaf0"/>${x?`<circle cx="13" cy="21" r="4" fill="${x}" stroke="#fff" stroke-width="1.2"/>`:''}</svg>`}
+
+function custSvg(c,mood){const L=c.look;const m=mood>.5?'M-5 2 Q0 6 5 2':mood>.25?'M-5 3 h10':'M-5 5 Q0 0 5 5';
+  return `<svg viewBox="-30 -36 60 76"><path d="M-24 40 Q-24 10 0 8 Q24 10 24 40Z" fill="${L.s}"/><circle cx="0" cy="-10" r="16" fill="${L.k}"/>${L.hat?`<rect x="-17" y="-30" width="34" height="8" rx="3" fill="${L.h}"/><rect x="-11" y="-36" width="22" height="10" rx="3" fill="${L.h}"/>`:`<path d="M-16 -12 Q-16 -30 0 -28 Q16 -30 16 -12 Q8 -22 -16 -12Z" fill="${L.h}"/>`}<circle cx="-6" cy="-10" r="2" fill="#222"/><circle cx="6" cy="-10" r="2" fill="#222"/><path transform="translate(0 -3)" d="${m}" stroke="#222" stroke-width="2" fill="none"/></svg>`}
+
+function renderMorning(){stats();
+  $('fToday').textContent=TR[S.tToday].t;$('fNext').textContent=TR[S.tNext].t;
+  const ex=exList();
+  $('tanks').innerHTML=S.tanks.map((t,i)=>{
+    if(t.st==='ready')return `<div class="tank"><h4>${rname(t.r)}</h4><div class="meta">${t.g} glas kvar · ${3-t.age} kväll${3-t.age>1?'ar':''} kvar</div><button class="sm" data-dump="${i}">Häll ut</button></div>`;
+    if(t.st==='brew')return `<div class="tank"><h4>${rname(t.r)}</h4><div class="meta">Jäser, klar i morgon kväll</div></div>`;
+    const p=t.pick;
+    const seg=(k,opts)=>`<div class="seg">${opts.map(o=>`<button class="${p[k]===o?'on':''}" data-t="${i}" data-k="${k}" data-v="${o}">${ATTR[k][o]}</button>`).join('')}</div>`;
+    return `<div class="tank"><h4>Tom tank</h4>${seg('m',['L','M'])}${seg('h',['M','B'])}${seg('x',ex)}<div class="meta">${rname(p)} · ${batchCost(p)} kr</div><button class="sm pri" data-brew="${i}" ${S.cash<batchCost(p)?'disabled':''}>Brygg</button></div>`}).join('');
+  const g=goal(S.week);$('gNow').textContent=Math.round(S.wp);$('gGoal').textContent=g;$('gBar').style.width=Math.max(0,Math.min(100,S.wp/g*100))+'%';
+  $('rent').textContent=rent(S.week);
+  $('price').value=S.price;$('priceV').textContent=S.price+' kr';
+  const f=fair(),d=S.price-f;
+  $('priceHint').textContent=d>0?`Över rimligt pris (${f} kr). Fler vänder i dörren och ryktet växer långsammare.`:d<0?`Under rimligt pris (${f} kr). Gästerna dricks gärna.`:`Rimligt pris för din kvalitet.`;
+  const U=[['tank','Ny tank',`${S.tanks.length} av 6`,S.tanks.length<6],['q','Bättre utrustning',`+2 glas per brygd, högre rimligt pris (nivå ${S.quality})`,S.quality<3],['seat','Fler barplatser',`${S.seats} av 5`,S.seats<5]];
+  $('upgs').innerHTML=U.map(([k,n,s,can])=>`<div class="upg"><div>${n}<small>${s}</small></div>${can?`<button class="sm" data-up="${k}" ${S.cash<upCost[k]()?'disabled':''}>${upCost[k]()} kr</button>`:'<small>Max</small>'}</div>`).join('');
+  renderTaps();$('seats').innerHTML='';$('queue').classList.add('hide');$('timer').style.width='0';
+  $('panel').classList.remove('hide');$('open').disabled=false;
+  if(S.help)showHelp();
+}
+
+function renderTaps(){const r=S.tanks.map((t,i)=>[t,i]).filter(([t])=>t.st==='ready');
+  $('taps').innerHTML=r.length?r.map(([t,i],n)=>`<button class="tap" data-tap="${i}" ${t.g<1||!E?'disabled':''} aria-label="Servera ${rname(t.r)}">${glassSvg(t.r)}<b>${rname(t.r)}</b><span>${t.g} glas · ${n+1}</span></button>`).join(''):'<div class="empty">Inga färdiga öl. Brygg något!</div>'}
+
+function overlay(h){$('ov').innerHTML=h;$('ov').classList.toggle('hide',!h)}
+function showHelp(){overlay(`<div class="card"><h2>Välkommen bakom disken</h2><p>På morgonen brygger du öl i dina tankar. På kvällen kommer gäster med önskemål i pratbubblan.</p><p>Tryck på en gäst och sedan på kranen som passar. Rätt öl ger full betalning och bättre rykte. Fel öl gör gästen sur.</p><p>Puben tjänar bara pengar när du står i baren, men hyran går varje dag. Nå veckans vinstmål!</p><button class="big" id="helpOk">Kör!</button></div>`)}
+
+// ---- kväll ----
+function genWant(){const tw=TR[S.tToday].w,ex=exList();
+  const t={m:tw.m&&Math.random()<.7?tw.m:rnd(['L','M']),h:tw.h&&Math.random()<.7?tw.h:rnd(['M','B']),x:tw.x&&Math.random()<.7?tw.x:(Math.random()<.5||ex.length<2?'-':rnd(ex.slice(1)))};
+  let keys=['m','h'].sort(()=>Math.random()-.5);if(!(S.week===1&&S.day===1))keys.push('x');Object.keys(tw).forEach(k=>{keys=[k,...keys.filter(x=>x!==k)]});
+  const n=S.week<3?(Math.random()<.6?1:2):(Math.random()<.5?2:3);
+  const w={};keys.slice(0,n).forEach(k=>w[k]=t[k]);return w}
+function openPub(){if(E)return;
+  const total=Math.min(5+Math.floor(S.rep/8),24);
+  E={t:0,spawned:0,total,next:1.5,gap:(DAYLEN-8)/total,seats:Array(S.seats).fill(null),q:[],sel:null,id:0,
+     inc:0,served:0,perfect:0,lost:0,turned:0,repStart:S.rep,patMax:Math.max(7,15-1.5*(S.week-1))};
+  $('panel').classList.add('hide');overlay('');renderTaps();renderSeats();last=performance.now();requestAnimationFrame(loop)}
+let last=0,D_dry=false;
+function loop(now){if(!E)return;const dt=Math.min(.1,(now-last)/1000);last=now;E.t+=dt;
+  if(E.spawned<E.total&&E.t>=E.next){E.spawned++;E.next+=E.gap*(.6+Math.random()*.8);arrive()}
+  let ch=false;
+  E.seats.forEach((c,i)=>{if(!c)return;c.pat-=dt;if(c.pat<=0){E.seats[i]=null;E.lost++;S.rep=Math.max(0,S.rep-3);note('En gäst tröttnade och gick');ch=true}});
+  E.q=E.q.filter(c=>{c.pat-=dt*.5;if(c.pat<=0){E.lost++;S.rep=Math.max(0,S.rep-1);ch=true;return false}return true});
+  E.seats.forEach((c,i)=>{if(!c&&E.q.length){E.seats[i]=E.q.shift();ch=true}});
+  if(ch)renderSeats();else updPat();
+  $('timer').style.width=Math.min(100,E.t/DAYLEN*100)+'%';
+  const q=$('queue');q.textContent='I kö: '+E.q.length;q.classList.toggle('hide',!E.q.length);
+  const busy=E.seats.some(Boolean)||E.q.length;
+  const dry=!S.tanks.some(t=>t.st==='ready'&&t.g>0);
+  if(E.t>=DAYLEN||(E.spawned>=E.total&&!busy&&E.t>3)||(dry&&E.t>1)){if(dry&&E.t<DAYLEN)D_dry=true;endDay();return}
+  requestAnimationFrame(loop)}
+function arrive(){const d=S.price-fair();if(d>0&&Math.random()<d/40){E.turned++;note('Någon tittade på priset och vände');return}
+  const c={id:++E.id,want:genWant(),look:{k:rnd(SKIN),h:rnd(HAIR),s:rnd(SHIRT),hat:Math.random()<.3}};c.max=c.pat=E.patMax*(.85+Math.random()*.3);
+  const f=E.seats.indexOf(null);if(f>=0)E.seats[f]=c;else E.q.push(c);renderSeats();stats()}
+function renderSeats(){if(E.sel&&!E.seats.some(c=>c&&c.id===E.sel))E.sel=null;
+  if(!E.sel){const s=E.seats.filter(Boolean).sort((a,b)=>a.pat-b.pat)[0];E.sel=s?s.id:null}
+  $('seats').innerHTML=E.seats.map((c,i)=>`<div class="seat" id="seat${i}">${c?`<button class="cust ${c.id===E.sel?'sel':''}" data-c="${c.id}" aria-label="Välj gäst"><div class="bub">${Object.entries(c.want).map(([k,v])=>`<span class="chip">${ATTR[k][v]}</span>`).join('')}</div>${custSvg(c,c.pat/c.max)}<div class="pat"><i style="width:${c.pat/c.max*100}%"></i></div></button>`:''}</div>`).join('')}
+function updPat(){E.seats.forEach((c,i)=>{if(!c)return;const el=document.querySelector(`#seat${i} .pat i`);if(el){const r=c.pat/c.max;el.style.width=r*100+'%';el.style.background=r>.5?'var(--ok)':r>.25?'#f2c14e':'var(--bad)'}})}
+function floatTxt(i,txt,col){const s=$('seat'+i);if(!s)return;const f=document.createElement('div');f.className='float';f.style.color=col;f.textContent=txt;s.appendChild(f);setTimeout(()=>f.remove(),900)}
+function serve(ti){if(!E)return;const t=S.tanks[ti];if(!t||t.st!=='ready'||t.g<1)return;
+  const i=E.seats.findIndex(c=>c&&c.id===E.sel);if(i<0){note('Välj en gäst först');return}
+  const c=E.seats[i],ks=Object.keys(c.want),hit=ks.filter(k=>t.r[k]===c.want[k]).length/ks.length;
+  t.g--;E.served++;let pay=0;
+  if(hit===1){const over=S.price>fair();pay=S.price+(over?0:Math.round(Math.random()*6*(c.pat/c.max)));S.rep=Math.min(100,S.rep+(over?1:2));E.perfect++;floatTxt(i,'+'+pay+' kr','#8fe08a')}
+  else if(hit>=.5){pay=Math.round(S.price*.6);floatTxt(i,'+'+pay+' kr','#f2c14e')}
+  else{S.rep=Math.max(0,S.rep-2);floatTxt(i,'Fel öl!','#ff6f59')}
+  S.cash+=pay;E.inc+=pay;
+  const el=document.querySelector(`#seat${i} .cust`);E.seats[i]=null;E.sel=null;
+  if(el){el.style.animation='out .3s forwards';setTimeout(()=>{if(E){renderSeats()}},280)}else renderSeats();
+  if(t.g<1){t.st='empty';t.r=null}
+  renderTaps();stats()}
+function endDay(){const R=rent(S.week),lostQ=E.seats.filter(Boolean).length+E.q.length;
+  S.cash-=R;
+  let spoil=0;S.tanks.forEach(t=>{if(t.st==='ready'){t.age++;if(t.age>=3){spoil+=t.g;t.st='empty';t.r=null;t.g=0}}else if(t.st==='brew'){t.st='ready';t.g=glasses();t.age=0}});
+  const brewCost=S.brewToday||0;S.wp+=E.inc-R;S.brewToday=0;
+  const D=E;E=null;renderTaps();
+  const dr=Math.round(S.rep-D.repStart);
+  let rows=`<div><span>Försäljning</span><span>+${D.inc} kr</span></div><div><span>Bryggt i morse</span><span>−${brewCost} kr</span></div><div><span>Hyra och löner</span><span>−${R} kr</span></div><div><span>Gäster serverade</span><span>${D.served} (${D.perfect} perfekt)</span></div><div><span>Gick utan öl</span><span>${D.lost+D.turned}</span></div><div><span>Rykte</span><span>${dr>=0?'+':''}${dr}</span></div>`;
+  if(spoil)rows+=`<div><span>Öl som blev dålig</span><span>${spoil} glas</span></div>`;
+  const endW=S.day>=7,broke=S.cash<0,g=goal(S.week);
+  if(D_dry)rows+=`<div><span>Slut på öl</span><span>stängde tidigt</span></div>`;D_dry=false;
+  let title='Stängt för kvällen',extra='',btn='Ny morgon';
+  if(broke){title='Kassan är tom';extra='<p>Du har inte råd med hyran. Veckan börjar om.</p>';btn='Gör om veckan'}
+  else if(endW&&S.wp>=g){title='Veckan klar!';extra=`<p>Vinst ${Math.round(S.wp)} kr av målet ${g} kr. Nästa vecka höjs hyran${UNL.B===S.week+1?' och bär blir tillgängligt':UNL.K===S.week+1?' och kaffe blir tillgängligt':''}.</p>`;btn='Till vecka '+(S.week+1)}
+  else if(endW){title='Målet nåddes inte';extra=`<p>Vinst ${Math.round(S.wp)} kr av ${g} kr. Prova igen med lite annan plan.</p>`;btn='Gör om veckan'}
+  overlay(`<div class="card"><h2>${title}</h2><p>Dag ${S.day}, vecka ${S.week}</p><div class="rows">${rows}</div>${extra}<p style="margin-top:12px"><button class="big" id="next">${btn}</button></p></div>`);
+  $('next').onclick=()=>{if(broke||(endW&&S.wp<g)){S=JSON.parse(snap);S.help=false;S.weekSnap=JSON.parse(snap)}
+    else{S.tToday=S.tNext;if(endW){S.week++;S.day=1;S.wp=0;S.rep=Math.max(20,S.rep-5);S.tNext=trendPick();setSnap()}else{S.day++;S.tNext=trendPick()}}
+    save();overlay('');renderMorning()};
+  stats()}
+
+// ---- händelser ----
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(b.id==='helpOk'){S.help=false;save();overlay('');return}
+  if(b.id==='open'){openPub();return}
+  if(d.t!==undefined&&d.k){S.tanks[d.t].pick[d.k]=d.v;renderMorning();return}
+  if(d.brew!==undefined){const t=S.tanks[d.brew],c=batchCost(t.pick);if(S.cash<c)return;S.cash-=c;S.wp-=c;S.brewToday=(S.brewToday||0)+c;t.st='brew';t.r={...t.pick};save();renderMorning();return}
+  if(d.dump!==undefined){const t=S.tanks[d.dump];t.st='empty';t.r=null;t.g=0;save();renderMorning();return}
+  if(d.up){const c=upCost[d.up]();if(S.cash<c)return;S.cash-=c;if(d.up==='tank')S.tanks.push(T());if(d.up==='q')S.quality++;if(d.up==='seat')S.seats++;save();renderMorning();return}
+  if(d.c&&E){E.sel=+d.c;renderSeats();return}
+  if(d.tap!==undefined){serve(+d.tap);return}
+});
+$('price').addEventListener('input',e=>{S.price=+e.target.value;renderMorning()});
+document.addEventListener('keydown',e=>{if(!E)return;const n=+e.key;if(n>=1&&n<=9){const r=S.tanks.map((t,i)=>[t,i]).filter(([t])=>t.st==='ready');if(r[n-1])serve(r[n-1][1])}});
+renderMorning();
+}
+</script>
+</body>
+</html>
