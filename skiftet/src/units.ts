@@ -4,8 +4,8 @@ import { shared } from './terrain';
 import { theme } from './theme';
 import { heightAt } from './world';
 
-export type UnitType = 'worker' | 'holder' | 'slinger' | 'runner' | 'chief';
-export const UNIT_TYPES: UnitType[] = ['worker', 'holder', 'slinger', 'runner', 'chief'];
+export type UnitType = 'worker' | 'holder' | 'slinger' | 'runner' | 'chief' | 'breaker' | 'rider' | 'hireling' | 'stormer';
+export const UNIT_TYPES: UnitType[] = ['worker', 'holder', 'slinger', 'runner', 'chief', 'breaker', 'rider', 'hireling', 'stormer'];
 const T = theme;
 
 const SKIN = [0xd9a47a, 0xc98f63, 0xb97d54, 0xe0b48c];
@@ -163,8 +163,55 @@ function chiefGeo() {
   b.add(boxB(0.2, 0.04, 0.05), mat(-0.3, 0.07, 0.24), T.bronze, { extra: { aPart: 4 } });
   return b.build();
 }
-const GEO: Record<UnitType, () => THREE.BufferGeometry> = { worker: workerGeo, holder: holderGeo, slinger: slingerGeo, runner: runnerGeo, chief: chiefGeo };
-const SCALE: Record<UnitType, number> = { worker: 1.0, holder: 1.0, slinger: 0.98, runner: 0.98, chief: 1.28 };
+/** Murbrytare (Palatsfolket): bred, tung, bär en stockbock med bronsbeslag. */
+function breakerGeo() {
+  const b = new Builder(); const skin = 0xb97d54;
+  legs(b, 0x8a7a5c, T.bronze, true, 0.1); torso(b, 0xb9a47a, 0.4, 1.12, 0.12);
+  b.add(boxB(0.8, 0.12, 0.45), mat(0, 0.66, 0), 0x888888, { extra: TEAMV, grad: [0.62, 0.78, 1, 1] });
+  arms(b, skin, 0x8a7a5c); head(b, 1.3, skin, 0.16); b.add(ico(0.2, 1), mat(0, 1.34, 0, 1, 0.75, 1), 0x6a4a2a, { grad: [1.2, 1.5, 0.8, 1.2] });
+  // stock på axlarna med bronshuvud
+  b.add(cyl(0.14, 0.16, 2.1, 7), mat(0, 1.05, 0.0, 1, 1, 1, Math.PI / 2, 0, 0), 0x7a5a36, { extra: { aPart: 0 } });
+  b.add(cone(0.2, 0.35, 6), mat(0, 1.05, 1.2, 1, 1, 1, Math.PI / 2, 0, 0), T.bronze);
+  b.add(cyl(0.2, 0.2, 0.06, 8), mat(0, 1.05, 0.5, 1, 1, 1, Math.PI / 2, 0, 0), T.bronze);
+  return b.build();
+}
+/** Ryttare (Stäppvandrarna): liten häst med ryttare, lagfärgad schabrak. */
+function riderGeo() {
+  const b = new Builder(); const skin = 0xd9a47a;
+  b.add(boxB(0.5, 0.5, 1.5), mat(0, 0.55, 0), 0x7a5230, { grad: [0.55, 1.05, 0.8, 1.1], jitter: 0.02 });
+  b.add(boxB(0.4, 0.55, 0.4), mat(0, 0.95, 0.75, 1, 1, 1, -0.5, 0, 0), 0x7a5230);
+  b.add(boxB(0.26, 0.3, 0.5), mat(0, 1.2, 1.05, 1, 1, 1, -0.3, 0, 0), 0x6a4426);
+  b.add(boxB(0.54, 0.06, 0.8), mat(0, 1.05, -0.05), 0x888888, { extra: TEAMV });
+  for (const [x, z, part] of [[0.18, 0.55, 1], [-0.18, 0.55, 2], [0.18, -0.55, 2], [-0.18, -0.55, 1]] as [number, number, number][]) b.add(cyl(0.06, 0.08, 0.65, 5), mat(x, 0.0, z), 0x5a3a20, { extra: { aPart: part } });
+  b.add(boxB(0.08, 0.5, 0.1), mat(0, 0.85, -0.78, 1, 1, 1, 0.5, 0, 0), 0x2a1a10);
+  b.add(cyl(0.13, 0.12, 0.5, 6), mat(0, 1.0, -0.05), 0xc9b080); head(b, 1.62, skin, 0.13, -0.05);
+  b.add(cyl(0.015, 0.015, 1.5, 4), mat(0.28, 0.9, 0.0, 1, 1, 1, 0.1, 0, 0), 0x8a6a3a, { extra: { aPart: 4 } }); b.add(cone(0.04, 0.2, 4), mat(0.28, 2.35, 0.1), 0xd2c7a7, { extra: { aPart: 4 } });
+  return b.build();
+}
+/** Hyrling (Hamnstäderna): slank, mörk mantel, myntpåse, korta svärd. */
+function hirelingGeo() {
+  const b = new Builder(); const skin = 0xc98f63;
+  legs(b, 0x5a4a6a, 0, true, 0.07); torso(b, 0x6a4a8a, 0.28, 1.1, 0.2, 0xd9a64a);
+  b.add(boxB(0.55, 0.07, 0.34), mat(0, 0.9, 0), 0x888888, { extra: TEAMV });
+  arms(b, skin, 0x6a4a8a); head(b, 1.25, skin, 0.145); b.add(ico(0.16, 1), mat(0, 1.3, 0, 1, 0.7, 1), 0xd9a64a, { grad: [1.2, 1.45, 0.8, 1.2] });
+  b.add(ico(0.1, 1), mat(-0.2, 0.7, 0.1), 0xd9c46a, { jitter: 0.02 });
+  b.add(boxB(0.06, 0.7, 0.03), mat(-0.3, 0.1, 0.12, 1, 1, 1, 0, 0, 0), 0xcfc8b4, { extra: { aPart: 4 } }); b.add(boxB(0.2, 0.04, 0.05), mat(-0.3, 0.75, 0.12), T.bronze, { extra: { aPart: 4 } });
+  return b.build();
+}
+/** Stormbärare (Havsvandrarna): lång stav med blå lykta, flaxande mantel. */
+function stormerGeo() {
+  const b = new Builder(); const skin = 0xe0b48c;
+  legs(b, 0x3a5a6a, 0, true, 0.065); torso(b, 0x4a7a8a, 0.27, 1.12, 0.3);
+  b.add(boxB(0.5, 0.06, 0.32), mat(0, 0.92, 0), 0x888888, { extra: TEAMV });
+  arms(b, skin, 0x4a7a8a); head(b, 1.27, skin, 0.145);
+  b.add(cone(0.2, 0.45, 7), mat(0, 1.35, -0.02), 0x2a4a5a);
+  b.add(cyl(0.02, 0.025, 2.3, 5), mat(-0.3, -0.3, 0.1, 1, 1, 1, 0.04, 0, 0), 0x6a4a2a, { extra: { aPart: 4 } });
+  b.add(ico(0.12, 1), mat(-0.3, 2.0, 0.2), 0x7fd0ff, { extra: { aPart: 4, aTeam: 0 } });
+  b.add(boxB(0.5, 0.7, 0.04), mat(0, 0.55, -0.2, 1, 1, 1, 0.1, 0, 0), 0x5a8a9a);
+  return b.build();
+}
+const GEO: Record<UnitType, () => THREE.BufferGeometry> = { worker: workerGeo, holder: holderGeo, slinger: slingerGeo, runner: runnerGeo, chief: chiefGeo, breaker: breakerGeo, rider: riderGeo, hireling: hirelingGeo, stormer: stormerGeo };
+const SCALE: Record<UnitType, number> = { worker: 1.0, holder: 1.0, slinger: 0.98, runner: 0.98, chief: 1.28, breaker: 1.2, rider: 1.1, hireling: 0.98, stormer: 1.0 };
 
 export class UnitMesh {
   mesh: THREE.InstancedMesh; xray: THREE.InstancedMesh; anim: THREE.InstancedBufferAttribute; tcol: THREE.InstancedBufferAttribute; n = 0;
@@ -211,6 +258,11 @@ export interface Agent {
   targetYaw?: number; jitter?: number;
 }
 const teamRGB = { A: new THREE.Color(theme.teamA), B: new THREE.Color(theme.teamB) };
+/** Folkfärger: spelare (A) och dator (B). */
+export function setTeamColors(a: number, b: number, crowd?: Crowd) {
+  teamRGB.A.setHex(a); teamRGB.B.setHex(b);
+  if (crowd) for (const ag of crowd.agents) { const um = crowd.meshes[ag.type]; const c = teamRGB[ag.team]; um.tcol.setXYZ(ag.slot, c.r, c.g, c.b); um.tcol.needsUpdate = true; }
+}
 const MODE_ID: Record<Mode, number> = { idle: 0, walk: 1, work: 2, fight: 3 };
 
 export class Crowd {
@@ -218,7 +270,7 @@ export class Crowd {
   private d = new THREE.Object3D();
   constructor(scene: THREE.Scene, cap = 520) {
     this.meshes = {} as any;
-    for (const t of UNIT_TYPES) this.meshes[t] = new UnitMesh(t, t === 'chief' ? 40 : cap, scene);
+    for (const t of UNIT_TYPES) this.meshes[t] = new UnitMesh(t, t === 'chief' ? 40 : t === 'worker' || t === 'holder' || t === 'slinger' || t === 'runner' ? cap : 160, scene);
   }
   add(a: Omit<Agent, 'slot' | 'ri' | 'timer' | 'scale' | 'seed'> & Partial<Agent>) {
     const um = this.meshes[a.type]; if (um.n >= um.cap) return null;

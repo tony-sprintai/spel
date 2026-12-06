@@ -3,22 +3,25 @@ import { FX } from './sim';
 import { BK } from './eco';
 
 /** Strid: träffpoäng, mål, jakt, attack med nedkylning, dödsfall och byggnadsskada. Heltal och fast ordning. */
-export const HP = [25, 120, 45, 80, 300];
-export const DMG = [3, 8, 7, 9, 14];
-export const RANGE = [1.2, 1.2, 7, 1.2, 1.4];
-export const CD = [20, 20, 28, 16, 20];
-export const SIGHT = [8, 9, 11, 11, 10];
+export const HP = [25, 120, 45, 80, 300, 150, 65, 70, 55];
+export const DMG = [3, 8, 7, 9, 14, 6, 8, 9, 11];
+/** Skada mot byggnad per slag där den avviker från hälften av vanlig skada (Murbrytare). */
+export const BDMG: Record<number, number> = { 5: 32 };
+export const RANGE = [1.2, 1.2, 7, 1.2, 1.4, 1.4, 1.2, 1.2, 8.5];
+export const CD = [20, 20, 28, 16, 20, 30, 16, 18, 36];
+export const SIGHT = [8, 9, 11, 11, 10, 8, 12, 8, 11];
 // BONUS[angripare][försvarare]: Hållare mot Löpare, Kastare mot Hållare, Löpare mot Kastare
-export const BONUS: number[][] = [[0, 0, 0, 0, 0], [0, 0, 0, 6, 0], [0, 5, 0, 0, 0], [0, 0, 4, 0, 0], [0, 0, 0, 0, 0]];
-export const BHP = [1500, 250, 350, 150, 800, 600];
+export const BONUS: number[][] = [[0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 6, 0, 0, 5, 0, 0], [0, 5, 0, 0, 0, 0, 0, 0, 0], [0, 0, 4, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 6, 0, 0, 0, 0, 0, 0], [0, 0, 0, 3, 0, 0, 0, 0, 0], [0, 4, 0, 0, 0, 0, 0, 0, 0]];
+export const BHP = [1500, 250, 350, 150, 800, 600, 320, 380];
 const BUILD_DIV = 2;   // vanliga vapen gör hälften mot byggnader
 
-/** Folken: procent på hälsa och skada per enhetstyp (arbetare, hållare, kastare, löpare, hövding) och skördefart per resurs (mat, virke, malm). */
+/** Folken skiljer sig i system (se eco.ts, skifte.ts, ai.ts), här bara små procenttal. Index 0 till 3 = A till D. */
 export const FOLK = [
-  { name: 'Havsfolket', info: 'Jämnt och förlåtande.', hp: [100, 100, 100, 100, 100], dmg: [100, 100, 100, 100, 100], gather: [100, 100, 100] },
-  { name: 'Skogsfolket', info: 'Virke 25 % snabbare, kastare 20 % mer skada.', hp: [100, 100, 100, 100, 100], dmg: [100, 100, 120, 100, 100], gather: [100, 125, 100] },
-  { name: 'Bergsfolket', info: 'Malm 25 % snabbare, hållare 25 % tåligare.', hp: [100, 125, 100, 100, 110], dmg: [100, 100, 100, 100, 100], gather: [100, 100, 125] },
-  { name: 'Strandfolket', info: 'Mat 25 % snabbare, löpare 20 % tåligare och mer skada.', hp: [100, 100, 100, 120, 100], dmg: [100, 100, 100, 120, 100], gather: [125, 100, 100] },
+  { name: 'Palatsfolket', short: 'A', info: 'Bofasta: byggnader nära Hjärtat ger +15 % skörd. Torn och Murbrytare. Dåliga mot Vått.', color: 0x3f7fd0 },
+  { name: 'Stäppvandrarna', short: 'B', info: 'Vandrare: Läger som kan packas, snabbare enheter, dubbelt så tidig Skifte-förvarning. Ryttare.', color: 0x5aa84a },
+  { name: 'Hamnstäderna', short: 'C', info: 'Handlare: Marknad växlar resurser (25 % förlust), Hyrlingar för Malm försvinner efter 5 min.', color: 0x9a58c8 },
+  { name: 'Havsvandrarna', short: 'D', info: 'Skiftare: Skiften 25 % billigare och en tredje variant, Storm. Stormbärare.', color: 0xe0902d },
 ];
 export class Combat {
   hp: Int32Array; alive: Uint8Array; tgt: Int32Array; tgtB: Int32Array; cd: Uint8Array; face: Int32Array; auto: Uint8Array; amove: Uint8Array; mvx: Int32Array; mvz: Int32Array;
@@ -26,7 +29,7 @@ export class Combat {
   constructor(private sim: Sim) {
     const c = sim.cap; this.hp = new Int32Array(c); this.alive = new Uint8Array(c); this.tgt = new Int32Array(c).fill(-1); this.tgtB = new Int32Array(c).fill(-1); this.cd = new Uint8Array(c); this.face = new Int32Array(c); this.auto = new Uint8Array(c); this.amove = new Uint8Array(c); this.mvx = new Int32Array(c); this.mvz = new Int32Array(c);
   }
-  init(id: number, type: number) { this.hp[id] = Math.round(HP[type] * FOLK[this.sim.folk[this.sim.team[id]] ?? 0].hp[type] / 100); this.alive[id] = 1; this.tgt[id] = -1; this.tgtB[id] = -1; this.cd[id] = 0; }
+  init(id: number, type: number) { this.hp[id] = HP[type]; this.alive[id] = 1; this.tgt[id] = -1; this.tgtB[id] = -1; this.cd[id] = 0; }
   drop(i: number) { this.tgt[i] = -1; this.tgtB[i] = -1; this.auto[i] = 0; }
   amoveTo(ids: number[], x: number, z: number) { for (const i of ids) if (i >= 0 && i < this.sim.count && this.sim.type[i] !== 0) { this.amove[i] = 1; this.mvx[i] = Math.round(x * FX); this.mvz[i] = Math.round(z * FX); } }
   attack(ids: number[], unit: number, bld: number) {
@@ -49,6 +52,13 @@ export class Combat {
   }
   step() {
     const s = this.sim, eco = s.eco, n = s.count;
+    // Torn skjuter var 30:e tick mot närmaste fiende inom 12; Hyrlingar försvinner efter fem minuter
+    if (s.tick % 30 === 0) for (const b of eco.buildings) {
+      if (b.dead || !b.done || b.kind !== BK.tower) continue; let best = -1, bd = 144;
+      for (let i = 0; i < n; i++) { if (!this.alive[i] || s.team[i] === b.team) continue; const dx = s.x[i] / FX - b.x, dz = s.z[i] / FX - b.z, d = dx * dx + dz * dz; if (d < bd) { bd = d; best = i; } }
+      if (best >= 0) { this.hp[best] -= 9; eco.events.push({ kind: 'shot', unit: -1, node: best, bld: b.id, text: 'r' }); if (this.hp[best] <= 0) { this.kill(best, -1); this.kills[b.team]++; } }
+    }
+    if (s.tick % 20 === 0) for (let i = 0; i < n; i++) if (this.alive[i] && s.type[i] === 7 && s.tick - s.born[i] > 6000) this.kill(i, -1);
     for (let i = 0; i < n; i++) {
       if (!this.alive[i]) continue; const T = s.type[i];
       if (this.cd[i] > 0) this.cd[i]--;
@@ -78,7 +88,7 @@ export class Combat {
         this.face[i] = Math.round(Math.atan2(dx, dz) * 1000);
         if (d <= RANGE[T] + 0.45) {
           s.ord[i] = 0;
-          if (this.cd[i] === 0) { this.cd[i] = CD[T]; const dmg = Math.round(DMG[T] * FOLK[s.folk[s.team[i]]].dmg[T] / 100) + BONUS[T][s.type[t]]; this.hp[t] -= dmg; eco.events.push({ kind: 'shot', unit: i, node: t, text: RANGE[T] > 3 ? 'r' : 'm' }); if (this.hp[t] <= 0) this.kill(t, i); else if (s.type[t] !== 0 && this.tgt[t] < 0 && this.tgtB[t] < 0 && s.ord[t] === 0) { this.tgt[t] = i; this.auto[t] = 1; } }
+          if (this.cd[i] === 0) { this.cd[i] = CD[T]; const dmg = DMG[T] + BONUS[T][s.type[t]]; this.hp[t] -= dmg; eco.events.push({ kind: 'shot', unit: i, node: t, text: RANGE[T] > 3 ? 'r' : 'm' }); if (this.hp[t] <= 0) this.kill(t, i); else if (s.type[t] !== 0 && this.tgt[t] < 0 && this.tgtB[t] < 0 && s.ord[t] === 0) { this.tgt[t] = i; this.auto[t] = 1; } }
         } else if (this.auto[i] && d > SIGHT[T] + 5) { this.drop(i); if (s.ord[i] === 2) s.ord[i] = 0; }
         else { s.ord[i] = 2; s.tx[i] = tx; s.tz[i] = tz; }
       } else if (tb >= 0) {
@@ -86,7 +96,7 @@ export class Combat {
         const p = eco.edgePoint(b, ux, uz); this.face[i] = Math.round(Math.atan2(b.x - ux, b.z - uz) * 1000);
         if (d <= RANGE[T] + 0.9) {
           s.ord[i] = 0;
-          if (this.cd[i] === 0) { this.cd[i] = CD[T]; this.hurtBuilding(tb, Math.max(1, (DMG[T] / BUILD_DIV) | 0), i); eco.events.push({ kind: 'shot', unit: i, bld: tb, text: RANGE[T] > 3 ? 'r' : 'm' }); }
+          if (this.cd[i] === 0) { this.cd[i] = CD[T]; this.hurtBuilding(tb, BDMG[T] ?? Math.max(1, (DMG[T] / BUILD_DIV) | 0), i); eco.events.push({ kind: 'shot', unit: i, bld: tb, text: RANGE[T] > 3 ? 'r' : 'm' }); }
         } else { s.ord[i] = 2; s.tx[i] = Math.round(p.x * FX); s.tz[i] = Math.round(p.z * FX); }
       }
     }

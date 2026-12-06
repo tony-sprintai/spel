@@ -6,3 +6,5 @@ export * from './combat';
 export { reseed, ENEMY_SITE } from '../world';
 export { resetScatter } from '../scatter';
 export * from './skifte';
+export * from './villages';
+export * from './missions';
