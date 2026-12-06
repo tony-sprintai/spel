@@ -155,24 +155,42 @@ export function house(k: number, team: 'A' | 'B') {
   const b = new Builder(); const rr = (n: number) => { const s = Math.sin(k * 91.7 + n * 17.3) * 43758.5; return s - Math.floor(s); };
   const w = 3.0 + rr(1) * 0.8, d = 2.8 + rr(2) * 0.8, h = 2.1 + rr(3) * 0.7;
   const plaster = wallVar(rr(4));
+  const style = (k - 1) % 5; // 0 platt tak med överbyggnad, 1 sadeltak i tegel, 2 rund kupolhydda, 3 långhus med halmtak, 4 smalt torn med spetsigt tak
   b.add(boxB(w + 0.3, 0.55, d + 0.3), mat(0, -0.15, 0), 0x9a8a72, { grad: [-0.15, 0.4, 0.7, 1] });
-  b.add(boxB(w, h, d), mat(0, 0.3, 0), plaster, { grad: [0.3, h, 0.8, 1.1] });
-  b.add(boxB(w + 0.2, 0.2, d + 0.2), mat(0, 0.3 + h, 0), T.timber, { grad: [0, 0.2, 0.7, 1] });
-  parapet(b, w, d, 0.5 + h, plaster, 0.32);
-  beams(b, w, h - 0.05, d / 2, 5, 0, 0.45); beams(b, w, h - 0.05, -d / 2, 5, 0, 0.45);
-  door(b, -w * 0.18, 0.3, d / 2 + 0.02, 0.85, 1.55);
-  window_(b, w * 0.26, 1.35, d / 2 + 0.03, 0.5, 0.55);
-  if (rr(5) > 0.4) window_(b, w / 2 + 0.03, 1.4, 0.2, 0.5, 0.55, Math.PI / 2);
-  b.add(boxB(0.5, 0.2, 0.5), mat(-w * 0.18, 0.3, d / 2 + 0.55), T.stone);
-  // övervåning eller skjul
-  if (rr(6) > 0.5) {
-    b.add(boxB(w * 0.55, 1.4, d * 0.6), mat(-w * 0.12, 0.7 + h, -d * 0.1), plaster, { grad: [0.7 + h, 2.1 + h, 0.82, 1.1] });
-    b.add(boxB(w * 0.62, 0.18, d * 0.68), mat(-w * 0.12, 2.1 + h, -d * 0.1), T.timber);
-    window_(b, -w * 0.12, 1.1 + h, d * 0.2 + 0.02, 0.4, 0.5);
+  if (style === 2) {
+    const r = Math.max(w, d) * 0.5 + 0.1;
+    b.add(cyl(r, r + 0.08, h + 0.3, 12), mat(0, 0.3, 0), plaster, { grad: [0.3, h, 0.8, 1.1] });
+    b.add(cone(r + 0.55, 2.1, 12), mat(0, 0.3 + h, 0), 0xc9a45a, { grad: [h, h + 2.2, 0.8, 1.2], jitter: 0.05 });
+    b.add(cyl(0.1, 0.1, 0.5, 5), mat(0, 0.3 + h + 2.0, 0), T.timberDark);
+    door(b, 0, 0.3, r + 0.02, 0.85, 1.55); window_(b, r * 0.7, 1.4, r * 0.7, 0.45, 0.5, Math.PI / 4);
   } else {
-    // liten tegelkupol av halm och krukor på taket
-    b.add(cyl(0.3, 0.38, 0.6, 8), mat(w * 0.25, 0.7 + h, -d * 0.15), 0xa06238, { grad: [0, 0.6, 0.75, 1.15] });
-    b.add(cyl(0.12, 0.3, 0.2, 8), mat(w * 0.25, 1.3 + h, -d * 0.15), 0x8a4f2e);
+    const bw = style === 3 ? w * 1.35 : style === 4 ? w * 0.72 : w, bd = style === 3 ? d * 0.8 : style === 4 ? d * 0.8 : d, bh = style === 4 ? h + 1.5 : h;
+    b.add(boxB(bw, bh, bd), mat(0, 0.3, 0), plaster, { grad: [0.3, bh, 0.8, 1.1] });
+    if (style === 0) {
+      b.add(boxB(bw + 0.2, 0.2, bd + 0.2), mat(0, 0.3 + bh, 0), T.timber, { grad: [0, 0.2, 0.7, 1] });
+      parapet(b, bw, bd, 0.5 + bh, plaster, 0.32);
+    } else {
+      const roofCol = style === 1 ? 0xb8623a : style === 3 ? 0xc9a45a : 0x7a6a5a;
+      b.add(boxB(bw + 0.25, 0.14, bd + 0.25), mat(0, 0.3 + bh, 0), T.timber);
+      gable(b, 0, 0.35 + bh, 0, bw + 0.5, bd + 0.6, style === 4 ? 2.6 : style === 3 ? 1.5 : 1.7, roofCol, 9, style === 3 ? 0 : Math.PI / 2);
+      if (style === 1) b.add(boxB(0.4, 1.2, 0.4), mat(bw * 0.28, 0.3 + bh + 0.6, -bd * 0.15), T.stone);
+    }
+    beams(b, bw, bh - 0.05, bd / 2, 5, 0, 0.45); beams(b, bw, bh - 0.05, -bd / 2, 5, 0, 0.45);
+    door(b, -bw * 0.18, 0.3, bd / 2 + 0.02, 0.85, 1.55);
+    window_(b, bw * 0.26, 1.35, bd / 2 + 0.03, 0.5, 0.55);
+    if (style === 4) window_(b, 0, 0.3 + bh - 0.9, bd / 2 + 0.03, 0.4, 0.6);
+    if (rr(5) > 0.4) window_(b, bw / 2 + 0.03, 1.4, 0.2, 0.5, 0.55, Math.PI / 2);
+    b.add(boxB(0.5, 0.2, 0.5), mat(-bw * 0.18, 0.3, bd / 2 + 0.55), T.stone);
+    if (style === 0) {
+      if (rr(6) > 0.5) {
+        b.add(boxB(bw * 0.55, 1.4, bd * 0.6), mat(-bw * 0.12, 0.7 + bh, -bd * 0.1), plaster, { grad: [0.7 + bh, 2.1 + bh, 0.82, 1.1] });
+        b.add(boxB(bw * 0.62, 0.18, bd * 0.68), mat(-bw * 0.12, 2.1 + bh, -bd * 0.1), T.timber);
+        window_(b, -bw * 0.12, 1.1 + bh, bd * 0.2 + 0.02, 0.4, 0.5);
+      } else {
+        b.add(cyl(0.3, 0.38, 0.6, 8), mat(bw * 0.25, 0.7 + bh, -bd * 0.15), 0xa06238, { grad: [0, 0.6, 0.75, 1.15] });
+        b.add(cyl(0.12, 0.3, 0.2, 8), mat(bw * 0.25, 1.3 + bh, -bd * 0.15), 0x8a4f2e);
+      }
+    }
   }
   // utvändig trappa längs sidan
   for (let i = 0; i < 5; i++) b.add(boxB(0.6, 0.38 * (i + 1), 0.5), mat(w / 2 + 0.35, 0.3, -d * 0.35 + i * 0.5), T.stone, { grad: [0, 2, 0.8, 1.1] });

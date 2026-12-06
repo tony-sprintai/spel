@@ -34,7 +34,7 @@ void unitAnim(inout vec3 p, inout vec3 n){
 }
 `;
 
-function applyUnitShader(m: THREE.Material, withNormal: boolean, withTeam: boolean) {
+export function applyUnitShader(m: THREE.Material, withNormal: boolean, withTeam: boolean) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = shared.time;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${GLSL_ANIM}\nvarying float vTeam; varying vec3 vTC;`);
@@ -167,13 +167,13 @@ const GEO: Record<UnitType, () => THREE.BufferGeometry> = { worker: workerGeo, h
 const SCALE: Record<UnitType, number> = { worker: 1.0, holder: 1.0, slinger: 0.98, runner: 0.98, chief: 1.28 };
 
 export class UnitMesh {
-  mesh: THREE.InstancedMesh; anim: THREE.InstancedBufferAttribute; tcol: THREE.InstancedBufferAttribute; n = 0;
+  mesh: THREE.InstancedMesh; xray: THREE.InstancedMesh; anim: THREE.InstancedBufferAttribute; tcol: THREE.InstancedBufferAttribute; n = 0;
   constructor(public type: UnitType, public cap: number, scene: THREE.Scene) {
     const g = GEO[type]();
     // fyll saknade attribut
     const cnt = g.attributes.position.count;
     for (const k of ['aPart', 'aTeam']) if (!g.attributes[k]) g.setAttribute(k, new THREE.Float32BufferAttribute(new Float32Array(cnt), 1));
-    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.0 });
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.0, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
     applyUnitShader(m, true, true);
     this.mesh = new THREE.InstancedMesh(g, m, cap);
     this.anim = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); this.anim.setUsage(THREE.DynamicDrawUsage);
@@ -183,7 +183,24 @@ export class UnitMesh {
     const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     applyUnitShader(dm, false, false); this.mesh.customDepthMaterial = dm;
     this.mesh.count = 0; scene.add(this.mesh);
+    this.xray = new THREE.InstancedMesh(g, xrayMaterial(), cap);
+    this.xray.instanceMatrix = this.mesh.instanceMatrix; this.xray.frustumCulled = false; this.xray.renderOrder = 5; this.xray.count = 0; this.xray.visible = true; scene.add(this.xray);
   }
+}
+
+/** Silhuett som syns genom träd och hus: ritas bara där något annat ligger framför. */
+export function xrayMaterial() {
+  const m = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.5, depthWrite: false, depthFunc: THREE.GreaterDepth, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6,
+    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp });
+  applyUnitShader(m, false, false);
+  const base = m.onBeforeCompile;
+  m.onBeforeCompile = (sh, r) => {
+    base(sh, r);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vTeam; varying vec3 vTC;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb = vTC * 1.15;');
+  };
+  m.customProgramCacheKey = () => 'unitxray';
+  return m;
 }
 
 export type Mode = 'idle' | 'walk' | 'work' | 'fight';
@@ -197,7 +214,7 @@ const teamRGB = { A: new THREE.Color(theme.teamA), B: new THREE.Color(theme.team
 const MODE_ID: Record<Mode, number> = { idle: 0, walk: 1, work: 2, fight: 3 };
 
 export class Crowd {
-  meshes: Record<UnitType, UnitMesh>; agents: Agent[] = [];
+  meshes: Record<UnitType, UnitMesh>; agents: Agent[] = []; lod = 1;
   private d = new THREE.Object3D();
   constructor(scene: THREE.Scene, cap = 520) {
     this.meshes = {} as any;
@@ -209,7 +226,7 @@ export class Crowd {
     this.agents.push(ag);
     um.anim.setXYZW(ag.slot, ag.seed, MODE_ID[ag.mode], 1, Math.random());
     const c = teamRGB[ag.team]; um.tcol.setXYZ(ag.slot, c.r, c.g, c.b);
-    um.mesh.count = um.n; um.tcol.needsUpdate = true;
+    um.mesh.count = um.n; um.xray.count = um.n; um.tcol.needsUpdate = true;
     return ag;
   }
   update(dt: number) {
@@ -227,7 +244,7 @@ export class Crowd {
       if (a.targetYaw !== undefined) { let df = a.targetYaw - a.yaw; df = Math.atan2(Math.sin(df), Math.cos(df)); a.yaw += df * Math.min(1, dt * 9); }
       const um = this.meshes[a.type];
       const y = heightAt(a.x, a.z);
-      this.d.position.set(a.x, y, a.z); this.d.rotation.set(0, a.yaw, 0); this.d.scale.setScalar(a.scale); this.d.updateMatrix();
+      this.d.position.set(a.x, y, a.z); this.d.rotation.set(0, a.yaw, 0); this.d.scale.setScalar(a.scale * this.lod); this.d.updateMatrix();
       um.mesh.setMatrixAt(a.slot, this.d.matrix);
       const walkRate = a.mode === 'walk' ? Math.max(0.6, a.speed / 1.4) : 1;
       um.anim.setXYZW(a.slot, a.seed, MODE_ID[a.mode], walkRate, um.anim.getW(a.slot));

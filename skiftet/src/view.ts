@@ -1,0 +1,239 @@
+import * as THREE from 'three';
+import { Sim, buildWorldGrid, SPEED, TICK_HZ, FX, UType } from './sim';
+import { Crowd, UnitType } from './units';
+import { RtsCamera } from './camera';
+import { heightAt, place, inPond, PLAY } from './world';
+import { theme } from './theme';
+
+const NAMES = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding'];
+const TNAME: UnitType[] = ['worker', 'holder', 'slinger', 'runner', 'chief'];
+const $ = (id: string) => document.getElementById(id)!;
+
+/** Kopplar den deterministiska simen till bilden: interpolering, markering, kommandon, minikarta. */
+export class SimView {
+  sim: Sim; crowd: Crowd; selected = new Set<number>(); groups: number[][] = []; agents: any[] = [];
+  private acc = 0; private lastGroupKey = ''; private lastGroupT = 0;
+  private discs: THREE.InstancedMesh; private rings: THREE.InstancedMesh; private marker: THREE.Mesh; private markerT = 9;
+  private box = $('selbox'); private down: { x: number; y: number; shift: boolean } | null = null; private boxing = false;
+  private mini = $('mini') as HTMLCanvasElement; private miniBase: HTMLCanvasElement; private miniDrag = false;
+  private tmp = new THREE.Vector3(); private d = new THREE.Object3D(); private lastTap = { t: 0, id: -1 };
+  private selDirty = true;
+
+  constructor(private scene: THREE.Scene, private rc: RtsCamera, private canvas: HTMLCanvasElement) {
+    this.sim = new Sim(buildWorldGrid(), 1200);
+    this.crowd = new Crowd(scene, 500);
+    const teamCol = [new THREE.Color(theme.teamA), new THREE.Color(theme.teamB)];
+    // lagdisk under varje enhet, vit ring under markerade
+    const discGeo = new THREE.RingGeometry(0.34, 0.54, 20); discGeo.rotateX(-Math.PI / 2);
+    const dm = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.discs = new THREE.InstancedMesh(discGeo, dm, 1200); this.discs.frustumCulled = false; this.discs.renderOrder = 2; this.discs.count = 0; scene.add(this.discs);
+    const ringGeo = new THREE.RingGeometry(0.58, 0.72, 24); ringGeo.rotateX(-Math.PI / 2);
+    const rm = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    this.rings = new THREE.InstancedMesh(ringGeo, rm, 1200); this.rings.frustumCulled = false; this.rings.renderOrder = 3; this.rings.count = 0; scene.add(this.rings);
+    const mg = new THREE.RingGeometry(0.7, 0.9, 28); mg.rotateX(-Math.PI / 2);
+    this.marker = new THREE.Mesh(mg, new THREE.MeshBasicMaterial({ color: 0xf0d27a, transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+    this.marker.visible = false; this.marker.renderOrder = 4; scene.add(this.marker);
+    this.discs.userData.col = teamCol;
+    this.spawnArmies();
+    this.miniBase = this.buildMiniBase();
+    this.bind();
+  }
+
+  private freeNear(x: number, z: number): [number, number] {
+    const ok = (a: number, b: number) => !this.sim.isBlocked(a, b) && !this.sim.isBlocked(a + 0.5, b) && !this.sim.isBlocked(a - 0.5, b) && !this.sim.isBlocked(a, b + 0.5) && !this.sim.isBlocked(a, b - 0.5);
+    for (let r = 0; r < 14; r += 0.9) for (let a = 0; a < 6.3; a += 0.7) {
+      const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (ok(px, pz)) return [px, pz];
+    }
+    return [NaN, NaN];
+  }
+  addUnit(t: UType, team: number, x: number, z: number) {
+    if (Number.isNaN(x)) return -1;
+    const id = this.sim.spawn(t, team, x, z); if (id < 0) return -1;
+    const ag = this.crowd.add({ type: TNAME[t], team: team ? 'B' : 'A', x, z, yaw: team ? Math.PI / 2 : -Math.PI / 2, mode: 'idle', speed: SPEED[t], loop: false, route: [] });
+    this.agents[id] = ag; return id;
+  }
+  spawnArmies() {
+    const bar = place('barracks'); const px = bar.x + Math.sin(bar.rot) * 8.5, pz = bar.z + Math.cos(bar.rot) * 8.5;
+    const plan: UType[] = [4, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 0, 0, 0];
+    plan.forEach((t, i) => { const [x, z] = this.freeNear(px - 5 + (i % 6) * 1.5, pz - 2 + Math.floor(i / 6) * 1.6); this.addUnit(t, 0, x, z); });
+    // en motståndargrupp på äng i öster, bara stående så man ser skillnaden i lagfärg
+    const ex = 18, ez = 20;
+    for (let i = 0; i < 12; i++) { const [x, z] = this.freeNear(ex + (i % 4) * 1.6, ez + Math.floor(i / 4) * 1.6); this.addUnit((i % 3 === 0 ? 2 : 1) as UType, 1, x, z); }
+  }
+  /** Fyller på n slumpade enheter (bara för stresstest, deterministiskt frö). */
+  stress(n: number) {
+    let s = 12345; const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+    const mid = this.freeNear(2, 32); const cx = mid[0], cz = mid[1];
+    const ids: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const team = i & 1; const t = ([1, 1, 2, 3] as UType[])[(i >> 1) & 3];
+      const [x, z] = this.freeNear(cx + (team ? 24 : -24) + (rnd() - 0.5) * 10, cz + (rnd() - 0.5) * 20);
+      const id = this.addUnit(t, team, x, z); if (id >= 0) ids.push(id);
+    }
+    for (const id of ids) { /* mot varandra */ }
+    const a = ids.filter(i => this.sim.team[i] === 0), b = ids.filter(i => this.sim.team[i] === 1);
+    this.sim.command({ type: 'move', ids: a, x: cx + 2, z: cz }); this.sim.command({ type: 'move', ids: b, x: cx - 2, z: cz });
+    return { cx, cz };
+  }
+
+  // --- uppdatering
+  update(dt: number, camDist: number) {
+    this.acc += Math.min(dt, 0.25);
+    let n = 0; const step = 1 / TICK_HZ;
+    while (this.acc >= step && n < 6) { this.sim.step(); this.acc -= step; n++; }
+    if (n === 6) this.acc = 0;
+    const al = this.acc / step; const s = this.sim;
+    this.crowd.lod = THREE.MathUtils.clamp(camDist / 42, 1, 1.7);
+    for (let i = 0; i < s.count; i++) {
+      const a = this.agents[i]; if (!a) continue;
+      const x = (s.px[i] + (s.x[i] - s.px[i]) * al) / FX, z = (s.pz[i] + (s.z[i] - s.pz[i]) * al) / FX;
+      const dx = s.x[i] - s.px[i], dz = s.z[i] - s.pz[i];
+      const mv = dx * dx + dz * dz > 4;
+      a.x = x; a.z = z; a.mode = mv ? 'walk' : 'idle'; a.speed = Math.max(0.8, Math.hypot(dx, dz) / FX * TICK_HZ);
+      if (mv) a.targetYaw = Math.atan2(dx, dz);
+    }
+    this.crowd.update(dt);
+    this.updateMarkers(dt);
+    this.drawMini();
+    if (this.selDirty) { this.refreshPanel(); this.selDirty = false; }
+  }
+  private updateMarkers(dt: number) {
+    const s = this.sim; let nd = 0, nr = 0; const col = this.discs.userData.col as THREE.Color[];
+    const al = this.acc * TICK_HZ;
+    for (let i = 0; i < s.count; i++) {
+      const x = (s.px[i] + (s.x[i] - s.px[i]) * al) / FX, z = (s.pz[i] + (s.z[i] - s.pz[i]) * al) / FX;
+      const y = heightAt(x, z) + 0.06; const big = i === 0 && false ? 1 : (s.type[i] === 4 ? 1.35 : 1) * this.crowd.lod;
+      this.d.position.set(x, y, z); this.d.scale.setScalar(big); this.d.rotation.set(0, 0, 0); this.d.updateMatrix();
+      this.discs.setMatrixAt(nd, this.d.matrix); this.discs.setColorAt(nd, col[s.team[i]]); nd++;
+      if (this.selected.has(i)) { this.rings.setMatrixAt(nr++, this.d.matrix); }
+    }
+    this.discs.count = nd; this.rings.count = nr;
+    this.discs.instanceMatrix.needsUpdate = true; if (this.discs.instanceColor) this.discs.instanceColor.needsUpdate = true; this.rings.instanceMatrix.needsUpdate = true;
+    if (this.markerT < 1) {
+      this.markerT += dt * 1.8; const k = this.markerT; this.marker.scale.setScalar(0.6 + k * 1.1);
+      (this.marker.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.95 * (1 - k)); this.marker.visible = k < 1;
+    }
+  }
+
+  // --- markering och kommandon
+  private screenOf(i: number, out: { x: number; y: number }) {
+    const s = this.sim; this.tmp.set(s.wx(i), heightAt(s.wx(i), s.wz(i)) + 0.75 * this.crowd.lod, s.wz(i)).project(this.rc.cam);
+    out.x = (this.tmp.x * 0.5 + 0.5) * innerWidth; out.y = (-this.tmp.y * 0.5 + 0.5) * innerHeight; return this.tmp.z < 1;
+  }
+  pick(px: number, py: number): number {
+    let best = -1, bd = 1e9; const o = { x: 0, y: 0 }; const rad = 16 * Math.max(0.8, 40 / this.rc.dist * 0.8 + 0.2);
+    for (let i = 0; i < this.sim.count; i++) { if (!this.screenOf(i, o)) continue; const d = Math.hypot(o.x - px, o.y - py - 4); if (d < rad && d < bd) { bd = d; best = i; } }
+    return best;
+  }
+  setSelection(ids: number[], add = false) {
+    if (!add) this.selected.clear();
+    for (const i of ids) if (this.sim.team[i] === 0) this.selected.add(i);
+    this.selDirty = true;
+  }
+  private boxSelect(x0: number, y0: number, x1: number, y1: number, add: boolean) {
+    const lx = Math.min(x0, x1), hx = Math.max(x0, x1), ly = Math.min(y0, y1), hy = Math.max(y0, y1); const o = { x: 0, y: 0 }; const ids: number[] = [];
+    for (let i = 0; i < this.sim.count; i++) { if (this.sim.team[i] !== 0) continue; if (!this.screenOf(i, o)) continue; if (o.x >= lx && o.x <= hx && o.y >= ly && o.y <= hy) ids.push(i); }
+    this.setSelection(ids, add);
+  }
+  command(px: number, py: number) {
+    if (!this.selected.size) return;
+    const g = this.rc.groundAt(new THREE.Vector2((px / innerWidth) * 2 - 1, -(py / innerHeight) * 2 + 1)); if (!g) return;
+    this.moveTo(g.x, g.z);
+  }
+  moveTo(x: number, z: number) {
+    if (!this.selected.size) return;
+    this.sim.command({ type: 'move', ids: [...this.selected].sort((a, b) => a - b), x, z });
+    this.marker.position.set(x, heightAt(x, z) + 0.1, z); this.markerT = 0; this.marker.visible = true;
+  }
+  private groupKey(n: number) { return 'g' + n; }
+  private bind() {
+    const c = this.canvas;
+    c.addEventListener('mousedown', e => {
+      if (e.button === 0) { this.down = { x: e.clientX, y: e.clientY, shift: e.shiftKey }; this.boxing = false; }
+      else if (e.button === 2) { this.command(e.clientX, e.clientY); }
+    });
+    addEventListener('mousemove', e => {
+      if (!this.down) return;
+      if (!this.boxing && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 6) this.boxing = true;
+      if (this.boxing) {
+        const b = this.box.style; b.display = 'block'; b.left = Math.min(this.down.x, e.clientX) + 'px'; b.top = Math.min(this.down.y, e.clientY) + 'px';
+        b.width = Math.abs(e.clientX - this.down.x) + 'px'; b.height = Math.abs(e.clientY - this.down.y) + 'px';
+      }
+    });
+    addEventListener('mouseup', e => {
+      if (e.button === 0 && this.down) {
+        const d = this.down; this.down = null; this.box.style.display = 'none';
+        if (this.boxing) this.boxSelect(d.x, d.y, e.clientX, e.clientY, d.shift);
+        else {
+          const id = this.pick(e.clientX, e.clientY); const now = performance.now();
+          if (id >= 0 && this.sim.team[id] === 0 && now - this.lastTap.t < 380 && this.lastTap.id >= 0 && this.sim.type[this.lastTap.id] === this.sim.type[id]) {
+            const ids: number[] = []; const o = { x: 0, y: 0 };
+            for (let i = 0; i < this.sim.count; i++) if (this.sim.team[i] === 0 && this.sim.type[i] === this.sim.type[id] && this.screenOf(i, o) && o.x > 0 && o.y > 0 && o.x < innerWidth && o.y < innerHeight) ids.push(i);
+            this.setSelection(ids, d.shift);
+          } else if (id >= 0) { if (d.shift && this.selected.has(id)) { this.selected.delete(id); this.selDirty = true; } else this.setSelection([id], d.shift); }
+          else if (!d.shift) this.setSelection([]);
+          this.lastTap = { t: now, id };
+        }
+        this.boxing = false;
+      }
+    });
+    addEventListener('keydown', e => {
+      if ((e.target as HTMLElement).tagName === 'INPUT') return;
+      const m = /^Digit([1-9])$/.exec(e.code);
+      if (m) {
+        const n = +m[1];
+        if (e.ctrlKey || e.metaKey) { this.groups[n] = [...this.selected]; e.preventDefault(); }
+        else if (this.groups[n]?.length) {
+          const now = performance.now(); const ids = this.groups[n].filter(i => i < this.sim.count);
+          this.setSelection(ids, e.shiftKey);
+          if (this.lastGroupKey === this.groupKey(n) && now - this.lastGroupT < 450) { const o = this.centre(ids); if (o) this.rc.moveTo(o.x, o.z); }
+          this.lastGroupKey = this.groupKey(n); this.lastGroupT = now;
+        }
+      }
+      if (e.code === 'KeyX' && this.selected.size) this.sim.command({ type: 'stop', ids: [...this.selected].sort((a, b) => a - b) });
+      if (e.code === 'KeyA' && e.ctrlKey) { e.preventDefault(); this.boxSelect(0, 0, innerWidth, innerHeight, false); }
+    });
+    // minikarta
+    const mm = (e: MouseEvent) => { const r = this.mini.getBoundingClientRect(); const u = (e.clientX - r.left) / r.width, v = (e.clientY - r.top) / r.height; return { x: (u - 0.5) * 2 * PLAY * 1.15, z: (v - 0.5) * 2 * PLAY * 1.15 }; };
+    this.mini.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); const p = mm(e); if (e.button === 2) this.moveTo(p.x, p.z); else { this.miniDrag = true; this.rc.moveTo(p.x, p.z); } });
+    addEventListener('mousemove', e => { if (this.miniDrag) { const p = mm(e); this.rc.moveTo(p.x, p.z); } });
+    addEventListener('mouseup', () => { this.miniDrag = false; });
+    this.mini.addEventListener('contextmenu', e => e.preventDefault());
+  }
+  private centre(ids: number[]) { if (!ids.length) return null; let x = 0, z = 0; for (const i of ids) { x += this.sim.wx(i); z += this.sim.wz(i); } return { x: x / ids.length, z: z / ids.length }; }
+
+  // --- panel
+  private refreshPanel() {
+    const el = $('selpanel'); const cnt = [0, 0, 0, 0, 0]; for (const i of this.selected) cnt[this.sim.type[i]]++;
+    if (!this.selected.size) { el.innerHTML = '<div class="empty">Dra en ruta eller klicka på dina enheter. Högerklick flyttar.</div>'; return; }
+    let h = `<div class="tot">${this.selected.size} markerade</div><div class="chips">`;
+    for (let t = 0; t < 5; t++) if (cnt[t]) h += `<span class="chip t${t}">${cnt[t]} ${NAMES[t]}</span>`;
+    h += '</div>'; el.innerHTML = h;
+  }
+
+  // --- minikarta
+  private buildMiniBase() {
+    const S = 180, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d')!; const img = g.createImageData(S, S); const R = PLAY * 1.15;
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+      const x = (i / S - 0.5) * 2 * R, z = (j / S - 0.5) * 2 * R; const h = heightAt(x, z); let r: number, gg: number, b: number;
+      if (h < 0.15) { const d = Math.min(1, -h / 3); r = 34 - 14 * d; gg = 96 - 30 * d; b = 120 - 25 * d; }
+      else if (inPond(x, z, -3.5)) { r = 40; gg = 100; b = 118; }
+      else { const k = Math.min(1, (h - 0.5) / 12); r = 128 + 70 * k; gg = 140 + 20 * k - 30 * k * k; b = 78 + 90 * k; const sh = (heightAt(x - 1.5, z - 1.5) - heightAt(x + 1.5, z + 1.5)) * 10; r += sh; gg += sh; b += sh; }
+      const o = (j * S + i) * 4; img.data[o] = r; img.data[o + 1] = gg; img.data[o + 2] = b; img.data[o + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    // byggnader
+    g.fillStyle = '#3a2a1a'; for (const id of ['hearth', 'house1', 'house2', 'house3', 'house4', 'house5', 'store', 'barracks', 'tower']) { const p = place(id); const r = id === 'hearth' ? 3.4 : 2.2; g.fillRect((p.x / R / 2 + 0.5) * S - r, (p.z / R / 2 + 0.5) * S - r, r * 2, r * 2); }
+    return c;
+  }
+  private drawMini() {
+    const g = this.mini.getContext('2d')!; const S = this.mini.width; const R = PLAY * 1.15; g.clearRect(0, 0, S, S); g.drawImage(this.miniBase, 0, 0, S, S);
+    const u = (v: number) => (v / R / 2 + 0.5) * S; const s = this.sim;
+    for (let i = 0; i < s.count; i++) { g.fillStyle = s.team[i] ? '#e0452d' : '#3fa6e0'; const big = s.type[i] === 4 ? 3.4 : 2.6; g.fillRect(u(s.wx(i)) - big / 2, u(s.wz(i)) - big / 2, big, big); if (this.selected.has(i)) { g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(u(s.wx(i)) - 2.4, u(s.wz(i)) - 2.4, 4.8, 4.8); } }
+    // kamerans synfält
+    g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); const pts: [number, number][] = [[-1, 1], [1, 1], [1, -1], [-1, -1]];
+    pts.forEach(([mx, my], k) => { const p = this.rc.groundAt(new THREE.Vector2(mx, my)); if (!p) return; const px = u(p.x), pz = u(p.z); if (k === 0) g.moveTo(px, pz); else g.lineTo(px, pz); });
+    g.closePath(); g.stroke();
+  }
+}

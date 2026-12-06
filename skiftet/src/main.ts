@@ -15,11 +15,12 @@ import { buildFx, fxUniforms, Gulls } from './fx';
 import { RtsCamera } from './camera';
 import { heightAt, place, slopeAt, blocked, inPond, PLAY } from './world';
 import { theme } from './theme';
+import { SimView } from './view';
 
 const qs = new URLSearchParams(location.search);
 type Q = 'low' | 'med' | 'high';
 const canvas = document.getElementById('c') as HTMLCanvasElement;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -48,7 +49,8 @@ const moored = mkShip(); moored.position.set(-45.5, 0.3, 13.2);
 const sailing = mkShip();
 
 // --- liv i världen
-const crowd = new Crowd(scene, 520);
+const crowd = new Crowd(scene, 120);
+const view = new SimView(scene, rc, canvas);
 const hub = place('hearth');
 const store = place('store');
 const rr = (a: number, b: number) => a + Math.random() * (b - a);
@@ -69,41 +71,8 @@ for (let i = 0; i < 6 && woodTrees.length; i++) {
 }
 const stroll = [[-8, -2], [-12, 8], [-4, 12], [6, 14], [10, 4], [-16, -8]] as [number, number][];
 for (let i = 0; i < 5; i++) { const o = i * 2; const rt = [0, 1, 2].map(k => { const [x, z] = stroll[(o + k * 2) % stroll.length]; return { x: x + rr(-1, 1), z: z + rr(-1, 1), wait: rr(1.5, 4), mode: 'idle' as const }; }); worker(rt, rt[0].x, rt[0].z, 1.05); }
-// exercis på paradplatsen
-const bar = place('barracks'); const drill = { x: bar.x + Math.sin(bar.rot) * 6.8 - 0.0, z: bar.z + Math.cos(bar.rot) * 6.8 };
-for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) {
-  const ax = drill.x - 4 + c * 1.1, bz = drill.z - 1.2 + r * 1.2;
-  crowd.add({ type: 'holder', team: 'A', x: ax, z: bz, yaw: 1.57, mode: 'walk', speed: 1.1, loop: true, route: [{ x: ax + 7, z: bz, wait: 2.2, mode: 'idle', face: -1.57 }, { x: ax, z: bz, wait: 2.2, mode: 'idle', face: 1.57 }] });
-}
-for (let i = 0; i < 5; i++) crowd.add({ type: 'slinger', team: 'A', x: drill.x + 5 + i, z: drill.z + 4, yaw: 0, mode: 'walk', speed: 1.3, loop: true, route: [{ x: drill.x + 5 + i, z: drill.z - 9, wait: 1.5, mode: 'idle' }, { x: drill.x + 5 + i, z: drill.z + 4, wait: 1.5, mode: 'idle' }] });
-for (let i = 0; i < 3; i++) crowd.add({ type: 'runner', team: 'A', x: hub.x + i, z: hub.z + 9, yaw: 0, mode: 'walk', speed: 2.8, loop: true, route: [{ x: 14, z: -20 + i * 2, wait: 0.5, mode: 'idle' }, { x: hub.x + i, z: hub.z + 9, wait: 0.8, mode: 'idle' }] });
-crowd.add({ type: 'chief', team: 'A', x: hub.x + 0.3, z: hub.z + 8.2, yaw: 0.0, mode: 'idle', speed: 1, loop: false, route: [] });
-// träningsduell
-crowd.add({ type: 'holder', team: 'A', x: 9.0, z: 12.0, yaw: Math.PI / 2, mode: 'fight', speed: 1, loop: false, route: [] });
-crowd.add({ type: 'holder', team: 'B', x: 10.5, z: 12.0, yaw: -Math.PI / 2, mode: 'fight', speed: 1, loop: false, route: [] });
 for (const [x, z, yw] of [[8, 14.3, 0.3], [11, 14.2, -0.3], [12.5, 10.5, -1.1]] as number[][]) crowd.add({ type: 'worker', team: 'A', x, z, yaw: yw, mode: 'idle', speed: 1, loop: false, route: [] });
 
-function stress(n: number) {
-  // hitta en jämn äng
-  let best = { x: -10, z: 30, s: 1e9 };
-  for (let x = -50; x <= 50; x += 4) for (let z = -50; z <= 50; z += 4) {
-    if (heightAt(x, z) < 1.2 || blocked(x, z, 12) || inPond(x, z, 6)) continue;
-    let s = slopeAt(x, z) + slopeAt(x + 8, z) + slopeAt(x - 8, z) + slopeAt(x, z + 8) + slopeAt(x, z - 8);
-    for (const tp of treePositions) if (Math.hypot(tp.x - x, tp.z - z) < 24) s += 0.35;
-    for (const dx of [-22, -11, 11, 22]) if (heightAt(x + dx, z) < 1.0) s += 3;
-    const hubD = Math.hypot(x - 2, z - 2); if (hubD < 20) continue;
-    if (s < best.s) best = { x, z, s };
-  }
-  const cx = best.x, cz = best.z; const types: ('holder' | 'slinger' | 'runner')[] = ['holder', 'holder', 'slinger', 'runner'];
-  for (let i = 0; i < n; i++) {
-    const team: 'A' | 'B' = i % 2 ? 'B' : 'A'; const k = (i / 2) | 0; const row = k % 14, col = (k / 14) | 0;
-    const side = team === 'A' ? -1 : 1; const t = types[k % 4];
-    const sx = cx + side * (15 + col * 1.1), sz = cz + (row - 7) * 1.15;
-    const mx = cx + side * (1.0 + col * 1.15 + (t === 'slinger' ? 2.5 : 0) + Math.random() * 0.3), mz = sz + rr(-0.35, 0.35);
-    crowd.add({ type: t, team, x: sx, z: sz, yaw: -side * Math.PI / 2, mode: 'walk', speed: t === 'runner' ? 3.0 : 2.0, loop: false, route: [{ x: mx, z: mz, wait: 1e9, mode: 'fight', face: -side * Math.PI / 2 }] });
-  }
-  return { cx, cz };
-}
 let stressPos: { cx: number; cz: number } | null = null;
 
 // --- kvalitet
@@ -131,7 +100,7 @@ const grade = new ShaderPass({
 let composer: EffectComposer | null = null;
 function buildComposer() {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-  const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+  const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4, stencilBuffer: true });
   composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, rc.cam)); composer.addPass(bloom); composer.addPass(grade); composer.addPass(new OutputPass());
   composer.setSize(innerWidth, innerHeight); composer.setPixelRatio(renderer.getPixelRatio());
@@ -171,22 +140,26 @@ $('play').onclick = () => { playDay = !playDay; $('play').classList.toggle('on',
 $('goldn').onclick = () => setHour(17.6); $('night').onclick = () => setHour(22.5);
 $('edge').onclick = () => { rc.edge = !rc.edge; $('edge').classList.toggle('on', rc.edge); };
 $('intro').onclick = () => { rc.intro = 0; rc.introOn = true; };
-$('stress').onclick = () => { if (!stressPos) { stressPos = stress(400); rc.introOn = false; } };
+$('stress').onclick = () => { if (!stressPos) { stressPos = view.stress(400); rc.introOn = false; } };
 
 // --- mätning
 const frames: number[] = []; let benching = 0; let benchStart = 0;
 function runBench() {
-  frames.length = 0; benching = 1; benchStart = performance.now(); const r = $('res'); r.style.display = 'block'; r.textContent = 'Mäter i 10 sekunder. Rör inte kameran.';
+  frames.length = 0; benching = 1; benchStart = performance.now(); showCard('Mäter i 10 sekunder. Rör inte kameran eller musen.', false);
 }
-$('bench').onclick = runBench;
+function showCard(t: string, buttons = true) { $('card').style.display = 'block'; $('cardtxt').textContent = t; $('cardcopy').textContent = 'Kopiera'; $('cardcopy').style.display = buttons ? 'inline-block' : 'none'; $('cardclose').style.display = buttons ? 'inline-block' : 'none'; const r = $('res'); r.style.display = 'block'; r.textContent = t; }
+$('bench').onclick = runBench; $('benchbtn').onclick = runBench;
+$('cardclose').onclick = () => { $('card').style.display = 'none'; };
+$('cardcopy').onclick = () => { navigator.clipboard?.writeText($('cardtxt').textContent ?? '').then(() => { $('cardcopy').textContent = 'Kopierad'; }).catch(() => {}); };
+addEventListener('keydown', e => { if (e.code === 'KeyM' && !benching) runBench(); });
 function finishBench() {
   benching = 0; const s = [...frames].sort((a, b) => a - b); const p = (q: number) => s[Math.min(s.length - 1, Math.floor(s.length * q))];
   const avg = frames.reduce((a, b) => a + b, 0) / frames.length;
   const gl = renderer.getContext(); const ext = gl.getExtension('WEBGL_debug_renderer_info');
   const gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'okänd';
-  const txt = `Skiftet M0 mätning\nGPU: ${gpu}\nKvalitet: ${auto ? 'auto (' + qual + ')' : qual}\nUpplösning: ${renderer.domElement.width}x${renderer.domElement.height}\nEnheter: ${crowd.count}\nBildrutor: ${frames.length}\nSnitt: ${avg.toFixed(1)} ms (${(1000 / avg).toFixed(0)} fps)\np50: ${p(0.5).toFixed(1)} ms  p95: ${p(0.95).toFixed(1)} ms  värsta: ${s[s.length - 1].toFixed(1)} ms`;
-  $('res').textContent = txt; (window as any).__benchResult = { gpu, avg, p50: p(0.5), p95: p(0.95), worst: s[s.length - 1], frames: frames.length, quality: qual, units: crowd.count, w: renderer.domElement.width, h: renderer.domElement.height };
-  try { navigator.clipboard?.writeText(txt); } catch { /* */ }
+  const txt = `Skiftet M0 mätning\nGPU: ${gpu}\nKvalitet: ${auto ? 'auto (' + qual + ')' : qual}\nUpplösning: ${renderer.domElement.width}x${renderer.domElement.height}\nEnheter: ${crowd.count + view.sim.count}\nBildrutor: ${frames.length}\nSnitt: ${avg.toFixed(1)} ms (${(1000 / avg).toFixed(0)} fps)\np50: ${p(0.5).toFixed(1)} ms  p95: ${p(0.95).toFixed(1)} ms  värsta: ${s[s.length - 1].toFixed(1)} ms`;
+  showCard(txt); (window as any).__benchResult = { gpu, avg, p50: p(0.5), p95: p(0.95), worst: s[s.length - 1], frames: frames.length, quality: qual, units: crowd.count + view.sim.count, w: renderer.domElement.width, h: renderer.domElement.height };
+  navigator.clipboard?.writeText(txt).catch(() => {});
 }
 
 // --- slinga
@@ -199,6 +172,7 @@ function frame() {
   fxUniforms.uNight.value = atmo.glow; buildingUniforms.uNight.value = atmo.glow;
   rc.update(dt, shared.time.value);
   crowd.update(dt);
+  view.update(dt, rc.dist);
   const t = shared.time.value;
   gulls.update(t);
   // skepp guppar
@@ -229,10 +203,10 @@ if (qp === 'low' || qp === 'med' || qp === 'high') { auto = false; setQuality(qp
 setHour(startHour);
 resize();
 rc.introOn = qs.get('intro') !== '0';
-if (qs.get('stress')) { stressPos = stress(parseInt(qs.get('stress')!, 10)); }
+if (qs.get('stress')) { stressPos = view.stress(parseInt(qs.get('stress')!, 10)); }
 if (qs.get('cam')) { const [x, z, d, y] = qs.get('cam')!.split(',').map(Number); rc.target.set(x, 2.5, z); (rc as any).tT.set(x, 2.5, z); rc.dist = (rc as any).tDist = d; if (y !== undefined) rc.yaw = (rc as any).tYaw = y; rc.introOn = false; }
 setTimeout(() => { $('loading').style.opacity = '0'; setTimeout(() => $('loading').remove(), 900); }, 400);
 (window as any).__ready = true; (window as any).__buildMs = performance.now() - t0; (window as any).__setHour = setHour; (window as any).__runBench = runBench; (window as any).__setQ = (q: Q) => { auto = false; setQuality(q); };
-(window as any).__crowd = crowd; (window as any).__cam = (x: number, z: number, d: number, y: number) => { rc.target.set(x, 2.5, z); (rc as any).tT.set(x, 2.5, z); rc.dist = (rc as any).tDist = d; rc.yaw = (rc as any).tYaw = y; rc.introOn = false; }; (window as any).__stressPos = () => stressPos; (window as any).__stress = (n: number) => { if (!stressPos) stressPos = stress(n); return stressPos; };
+(window as any).__crowd = crowd; (window as any).__cam = (x: number, z: number, d: number, y: number) => { rc.target.set(x, 2.5, z); (rc as any).tT.set(x, 2.5, z); rc.dist = (rc as any).tDist = d; rc.yaw = (rc as any).tYaw = y; rc.introOn = false; }; (window as any).__stressPos = () => stressPos; (window as any).__stress = (n: number) => { if (!stressPos) stressPos = view.stress(n); return stressPos; }; (window as any).__view = view;
 frame();
 void Z; void PLAY; void theme;

@@ -1,0 +1,235 @@
+import { Grid } from './grid';
+
+/** Deterministisk simulering. Inga DOM-beroenden, inga Math.random, Date eller trigonometri. */
+export const TICK_HZ = 20;
+export const DT = 1 / TICK_HZ;
+export const FX = 256;
+
+export type UType = 0 | 1 | 2 | 3 | 4;   // 0 arbetare, 1 hållare, 2 kastare, 3 löpare, 4 hövding
+export const SPEED = [1.4, 1.7, 1.9, 2.8, 1.9];
+export const TYPE_NAMES = ['worker', 'holder', 'slinger', 'runner', 'chief'] as const;
+
+export interface Cmd { type: 'move' | 'stop'; ids: number[]; x?: number; z?: number }
+export interface LoggedCmd extends Cmd { tick: number }
+
+interface Flow { dir: Uint8Array; cost: Int32Array; key: number }
+const DX = [1, 1, 0, -1, -1, -1, 0, 1], DZ = [0, 1, 1, 1, 0, -1, -1, -1];
+const DC = [10, 14, 10, 14, 10, 14, 10, 14];
+const VX = [1, 0.70710678, 0, -0.70710678, -1, -0.70710678, 0, 0.70710678], VZ = [0, 0.70710678, 1, 0.70710678, 0, -0.70710678, -1, -0.70710678];
+
+export class Sim {
+  tick = 0; count = 0; readonly cap: number;
+  x: Int32Array; z: Int32Array; px: Int32Array; pz: Int32Array; vx: Int32Array; vz: Int32Array;
+  tx: Int32Array; tz: Int32Array; type: Uint8Array; team: Uint8Array; ord: Uint8Array; flowId: Int32Array; stall: Uint16Array; los: Uint8Array; lx: Int32Array; lz: Int32Array;
+  log: LoggedCmd[] = []; private queue: Cmd[] = [];
+  private flows = new Map<number, Flow>(); private flowOrder: number[] = [];
+  private head: Int32Array; private next: Int32Array; private hn: number;
+  private near: Uint8Array;
+  stats = { flowBuilds: 0, flowMs: 0 };
+  constructor(public grid: Grid, cap = 1200) {
+    this.cap = cap; const n = grid.n;
+    const mk = () => new Int32Array(cap);
+    this.x = mk(); this.z = mk(); this.px = mk(); this.pz = mk(); this.vx = mk(); this.vz = mk(); this.tx = mk(); this.tz = mk(); this.flowId = mk(); this.lx = mk(); this.lz = mk();
+    this.type = new Uint8Array(cap); this.team = new Uint8Array(cap); this.ord = new Uint8Array(cap); this.stall = new Uint16Array(cap); this.los = new Uint8Array(cap);
+    this.hn = (n >> 1) + 1; this.head = new Int32Array(this.hn * this.hn); this.next = new Int32Array(cap);
+    this.near = new Uint8Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      if (grid.blocked[j * n + i]) continue;
+      for (let d = 0; d < 8; d++) { const a = i + DX[d], b = j + DZ[d]; if (a < 0 || b < 0 || a >= n || b >= n || grid.blocked[b * n + a]) { this.near[j * n + i] = 1; break; } }
+    }
+  }
+  // --- rutnät
+  cellOf(wx: number, wz: number) { const g = this.grid; return { i: Math.floor(wx - g.ox), j: Math.floor(wz - g.oz) }; }
+  isBlocked(wx: number, wz: number) { const g = this.grid, i = Math.floor(wx - g.ox), j = Math.floor(wz - g.oz); if (i < 0 || j < 0 || i >= g.n || j >= g.n) return true; return g.blocked[j * g.n + i] === 1; }
+  blockedFx(fx: number, fz: number) { const g = this.grid, i = (fx >> 8) - g.ox, j = (fz >> 8) - g.oz; if (i < 0 || j < 0 || i >= g.n || j >= g.n) return true; return g.blocked[j * g.n + i] === 1; }
+  private nearestFree(i: number, j: number): number {
+    const g = this.grid, n = g.n;
+    i = Math.min(n - 1, Math.max(0, i)); j = Math.min(n - 1, Math.max(0, j));
+    if (!g.blocked[j * n + i]) return j * n + i;
+    for (let r = 1; r < 40; r++) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+      if (Math.max(Math.abs(di), Math.abs(dj)) !== r) continue;
+      const a = i + di, b = j + dj; if (a < 0 || b < 0 || a >= n || b >= n) continue;
+      if (!g.blocked[b * n + a]) return b * n + a;
+    }
+    return j * n + i;
+  }
+  // --- enheter
+  spawn(type: UType, team: number, wx: number, wz: number): number {
+    if (this.count >= this.cap) return -1;
+    const id = this.count++;
+    this.x[id] = this.px[id] = Math.round(wx * FX); this.z[id] = this.pz[id] = Math.round(wz * FX);
+    this.type[id] = type; this.team[id] = team; this.ord[id] = 0; this.flowId[id] = -1; this.vx[id] = this.vz[id] = 0;
+    return id;
+  }
+  wx(id: number) { return this.x[id] / FX; }
+  wz(id: number) { return this.z[id] / FX; }
+  command(c: Cmd) { this.queue.push(c); }
+
+  // --- flödesfält (Dijkstra från målrutan)
+  private flowFor(cell: number): Flow {
+    const hit = this.flows.get(cell); if (hit) return hit;
+    const g = this.grid, n = g.n, N = n * n, INF = 0x3fffffff;
+    const cost = new Int32Array(N).fill(INF);
+    const heap = new Int32Array(N * 3); let hs = 0;
+    const push = (k: number) => { let i = hs++; heap[i] = k; while (i > 0) { const p = (i - 1) >> 1; if (heap[p] <= heap[i]) break; const t = heap[p]; heap[p] = heap[i]; heap[i] = t; i = p; } };
+    const pop = () => { const top = heap[0]; heap[0] = heap[--hs]; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < hs && heap[l] < heap[m]) m = l; if (r < hs && heap[r] < heap[m]) m = r; if (m === i) break; const t = heap[m]; heap[m] = heap[i]; heap[i] = t; i = m; } return top; };
+    cost[cell] = 0; push(cell);
+    while (hs > 0) {
+      const k = pop(); const idx = k & 0xffff, c = k >>> 16; if (c > cost[idx]) continue;
+      const i = idx % n, j = (idx / n) | 0;
+      for (let d = 0; d < 8; d++) {
+        const a = i + DX[d], b = j + DZ[d]; if (a < 0 || b < 0 || a >= n || b >= n) continue;
+        const ni = b * n + a; if (g.blocked[ni]) continue;
+        if (d & 1) { if (g.blocked[j * n + a] || g.blocked[b * n + i]) continue; }
+        const nc = c + DC[d] + (this.near[ni] ? 5 : 0);
+        if (nc < cost[ni]) { cost[ni] = nc; push((nc << 16) | ni); }
+      }
+    }
+    const dir = new Uint8Array(N).fill(255);
+    for (let idx = 0; idx < N; idx++) {
+      if (cost[idx] >= INF || idx === cell) continue;
+      const i = idx % n, j = (idx / n) | 0; let best = INF, bd = 255;
+      for (let d = 0; d < 8; d++) {
+        const a = i + DX[d], b = j + DZ[d]; if (a < 0 || b < 0 || a >= n || b >= n) continue;
+        const ni = b * n + a; if (cost[ni] >= INF || g.blocked[ni]) continue;
+        if (d & 1) { if (g.blocked[j * n + a] || g.blocked[b * n + i]) continue; }
+        if (cost[ni] < best) { best = cost[ni]; bd = d; }
+      }
+      dir[idx] = bd;
+    }
+    const f = { dir, cost, key: cell };
+    this.flows.set(cell, f); this.flowOrder.push(cell); this.stats.flowBuilds++;
+    if (this.flowOrder.length > 24) { const old = this.flowOrder.shift()!; if (!this.activeFlow(old)) this.flows.delete(old); else this.flowOrder.push(old); }
+    return f;
+  }
+  private activeFlow(cell: number) { for (let i = 0; i < this.count; i++) if (this.ord[i] && this.flowId[i] === cell) return true; return false; }
+
+  /** Rak sikt över rutnätet (stegar 0,45 ruta). */
+  private losClear(x0: number, z0: number, x1: number, z1: number): boolean {
+    const dx = x1 - x0, dz = z1 - z0, d = Math.sqrt(dx * dx + dz * dz); if (d < 0.01) return true;
+    const steps = Math.ceil(d / 0.45), sx = dx / steps, sz = dz / steps;
+    for (let s = 1; s <= steps; s++) if (this.isBlocked(x0 + sx * s, z0 + sz * s)) return false;
+    return true;
+  }
+
+  private applyCmd(c: Cmd) {
+    if (c.type === 'stop') { for (const id of c.ids) if (id < this.count) { this.ord[id] = 0; } return; }
+    if (c.type === 'move') {
+      const ids = c.ids.filter(i => i >= 0 && i < this.count).sort((a, b) => a - b);
+      if (!ids.length) return;
+      const g = this.grid; const cc = this.cellOf(c.x!, c.z!);
+      const cell = this.nearestFree(cc.i, cc.j); const ci = cell % g.n, cj = (cell / g.n) | 0;
+      const cx = g.ox + ci + 0.5, cz = g.oz + cj + 0.5;
+      const flow = this.flowFor(cell);
+      // platser i en solrosspiral runt målet (inre platser först); mest närliggande enhet tar innersta platsen
+      const n = ids.length; const slots: number[][] = [];
+      const GA = 2.399963229728653;
+      for (let k = 0, tries = 0; slots.length < n && tries < n * 14; tries++, k++) {
+        const r = 0.95 * Math.sqrt(k + 0.5) * 0.9; const a = k * GA;
+        const sx = (c.x! + 0) + r * cosA(a), sz = (c.z! + 0) + r * sinA(a);
+        if (this.isBlocked(sx, sz)) continue;
+        const sc = this.cellOf(sx, sz); const sci = sc.j * g.n + sc.i;
+        if (sc.i < 0 || sc.j < 0 || sc.i >= g.n || sc.j >= g.n) continue;
+        if (flow.cost[sci] > Math.round(r * 15 + 40)) continue;   // nåbar utan stor omväg
+        slots.push([sx, sz]);
+      }
+      while (slots.length < n) slots.push([cx, cz]);
+      const order = ids.map(id => ({ id, d: (this.x[id] / FX - cx) ** 2 + (this.z[id] / FX - cz) ** 2 })).sort((a, b) => a.d - b.d || a.id - b.id);
+      order.forEach((o, k) => { const id = o.id; this.tx[id] = Math.round(slots[k][0] * FX); this.tz[id] = Math.round(slots[k][1] * FX); this.ord[id] = 1; this.flowId[id] = flow.key; this.stall[id] = 0; this.lx[id] = this.x[id]; this.lz[id] = this.z[id]; });
+    }
+  }
+
+  step() {
+    // kommandon
+    if (this.queue.length) { for (const c of this.queue) { this.log.push({ ...c, tick: this.tick }); this.applyCmd(c); } this.queue.length = 0; }
+    const n = this.grid.n, g = this.grid, cnt = this.count;
+    // spatialt rutnät (2x2-rutor)
+    this.head.fill(-1);
+    for (let i = 0; i < cnt; i++) { this.px[i] = this.x[i]; this.pz[i] = this.z[i]; const hx = ((this.x[i] >> 8) - g.ox) >> 1, hz = ((this.z[i] >> 8) - g.oz) >> 1; const hi = Math.min(this.hn - 1, Math.max(0, hz)) * this.hn + Math.min(this.hn - 1, Math.max(0, hx)); this.next[i] = this.head[hi]; this.head[hi] = i; }
+    const R = 0.85, R2 = R * R;
+    for (let i = 0; i < cnt; i++) {
+      const ux = this.x[i] / FX, uz = this.z[i] / FX; const speed = SPEED[this.type[i]];
+      // separation
+      let sx = 0, sz = 0; const hx = ((this.x[i] >> 8) - g.ox) >> 1, hz = ((this.z[i] >> 8) - g.oz) >> 1;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const a = hx + di, b = hz + dj; if (a < 0 || b < 0 || a >= this.hn || b >= this.hn) continue;
+        for (let j = this.head[b * this.hn + a]; j !== -1; j = this.next[j]) {
+          if (j === i) continue;
+          const ddx = ux - this.x[j] / FX, ddz = uz - this.z[j] / FX, d2 = ddx * ddx + ddz * ddz;
+          if (d2 >= R2) continue;
+          let d = Math.sqrt(d2); let nx: number, nz: number;
+          if (d < 0.001) { const s = ((i * 2654435761) >>> 0) & 3; nx = s & 1 ? 1 : -1; nz = s & 2 ? 1 : -1; d = 0.001; } else { nx = ddx / d; nz = ddz / d; }
+          const w = (R - d) / R * (this.ord[j] ? 0.7 : 1.0) * (this.team[j] === this.team[i] ? 1 : 1.2);
+          sx += nx * w; sz += nz * w;
+        }
+      }
+      let mx = 0, mz = 0;
+      if (this.ord[i]) {
+        const tx = this.tx[i] / FX, tz = this.tz[i] / FX; const dx = tx - ux, dz = tz - uz; const dist = Math.sqrt(dx * dx + dz * dz);
+        // framsteg över 10 ticks avgör om enheten sitter fast
+        if ((this.tick + i) % 10 === 0) {
+          const moved = Math.abs(this.x[i] - this.lx[i]) / FX + Math.abs(this.z[i] - this.lz[i]) / FX; this.lx[i] = this.x[i]; this.lz[i] = this.z[i];
+          if (moved < speed * 0.5 * 10 * DT) this.stall[i] += 10; else this.stall[i] = 0;
+        }
+        if (dist < 0.22 || (dist < 3.2 && this.stall[i] >= 30) || this.stall[i] >= 120) { this.ord[i] = 0; this.stall[i] = 0; }
+        else {
+          if ((this.tick + i) % 4 === 0) this.los[i] = this.losClear(ux, uz, tx, tz) ? 1 : 0;
+          let dirx = dx / dist, dirz = dz / dist;
+          if (!this.los[i]) {
+            const f = this.flows.get(this.flowId[i]);
+            if (f) {
+              // bilinjär blandning av flödesvektorer runt enheten
+              const fx = ux - g.ox - 0.5, fz = uz - g.oz - 0.5, i0 = Math.floor(fx), j0 = Math.floor(fz), tx2 = fx - i0, tz2 = fz - j0;
+              let vx = 0, vz = 0, wsum = 0;
+              for (let b = 0; b < 2; b++) for (let a = 0; a < 2; a++) {
+                const ci = i0 + a, cj = j0 + b; if (ci < 0 || cj < 0 || ci >= n || cj >= n) continue;
+                const d = f.dir[cj * n + ci]; if (d === 255) continue;
+                const w = (a ? tx2 : 1 - tx2) * (b ? tz2 : 1 - tz2) + 0.001; vx += VX[d] * w; vz += VZ[d] * w; wsum += w;
+              }
+              if (wsum > 0) { const l = Math.sqrt(vx * vx + vz * vz); if (l > 0.001) { dirx = vx / l; dirz = vz / l; } }
+            }
+          }
+          const sp = Math.min(speed, dist / DT);
+          mx = dirx * sp; mz = dirz * sp;
+        }
+      }
+      // separation lägger till (kan flytta även stillastående enheter)
+      const sk = this.ord[i] ? 2.2 : 1.6;
+      mx += sx * sk; mz += sz * sk;
+      const ml = Math.sqrt(mx * mx + mz * mz), cap = speed * 1.25; if (ml > cap) { mx = mx / ml * cap; mz = mz / ml * cap; }
+      if (!this.ord[i] && ml < 0.12) { mx = 0; mz = 0; }
+      // förflyttning med hinder
+      let nxF = Math.round((ux + mx * DT) * FX), nzF = Math.round((uz + mz * DT) * FX);
+      if (this.blockedFx(nxF, nzF)) { if (!this.blockedFx(nxF, this.z[i])) nzF = this.z[i]; else if (!this.blockedFx(this.x[i], nzF)) nxF = this.x[i]; else { nxF = this.x[i]; nzF = this.z[i]; } }
+      this.vx[i] = nxF - this.x[i]; this.vz[i] = nzF - this.z[i];
+      this.x[i] = nxF; this.z[i] = nzF;
+    }
+    this.tick++;
+  }
+  /** FNV-1a över alla enheters tillstånd. */
+  hash(): number {
+    let h = 0x811c9dc5;
+    const mix = (v: number) => { h ^= v & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 8) & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 16) & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 24) & 0xff; h = Math.imul(h, 16777619); };
+    mix(this.tick); mix(this.count);
+    for (let i = 0; i < this.count; i++) { mix(this.x[i]); mix(this.z[i]); mix(this.ord[i]); mix(this.tx[i]); mix(this.tz[i]); }
+    return h >>> 0;
+  }
+  /** Antal enheter som står i ett hinder just nu. */
+  inBlocked(): number { let c = 0; for (let i = 0; i < this.count; i++) if (this.isBlocked(this.x[i] / FX, this.z[i] / FX)) c++; return c; }
+  moving(): number { let c = 0; for (let i = 0; i < this.count; i++) if (this.ord[i]) c++; return c; }
+}
+
+// Trigonometri utan Math.sin/cos: solrosspiralens vinklar tas ur en tabell så att simuleringen är bitexakt överallt.
+const TBL = 1024; const COS = new Float64Array(TBL), SIN = new Float64Array(TBL);
+(() => { // Taylor-serier med fast antal termer, bara + - * /
+  const TWO_PI = 6.283185307179586;
+  for (let i = 0; i < TBL; i++) {
+    let a = i / TBL * TWO_PI; if (a > 3.141592653589793) a -= TWO_PI;
+    let s = 0, c = 0, ts = a, tc = 1;
+    for (let k = 0; k < 14; k++) { s += ts; c += tc; ts = -ts * a * a / ((2 * k + 2) * (2 * k + 3)); tc = -tc * a * a / ((2 * k + 1) * (2 * k + 2)); }
+    SIN[i] = s; COS[i] = c;
+  }
+})();
+function idxOf(a: number) { const t = a / 6.283185307179586; const f = t - Math.floor(t); return Math.floor(f * TBL) & (TBL - 1); }
+function cosA(a: number) { return COS[idxOf(a)]; }
+function sinA(a: number) { return SIN[idxOf(a)]; }
