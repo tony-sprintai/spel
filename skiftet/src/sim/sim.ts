@@ -1,4 +1,5 @@
 import { Grid } from './grid';
+import { Eco } from './eco';
 
 /** Deterministisk simulering. Inga DOM-beroenden, inga Math.random, Date eller trigonometri. */
 export const TICK_HZ = 20;
@@ -9,7 +10,7 @@ export type UType = 0 | 1 | 2 | 3 | 4;   // 0 arbetare, 1 hållare, 2 kastare, 3
 export const SPEED = [1.4, 1.7, 1.9, 2.8, 1.9];
 export const TYPE_NAMES = ['worker', 'holder', 'slinger', 'runner', 'chief'] as const;
 
-export interface Cmd { type: 'move' | 'stop'; ids: number[]; x?: number; z?: number }
+export interface Cmd { type: 'move' | 'stop' | 'gather' | 'build' | 'assist' | 'train' | 'cancel' | 'rally'; ids: number[]; x?: number; z?: number; node?: number; kind?: number; bld?: number; utype?: number; slot?: number }
 export interface LoggedCmd extends Cmd { tick: number }
 
 interface Flow { dir: Uint8Array; cost: Int32Array; key: number }
@@ -26,8 +27,9 @@ export class Sim {
   private head: Int32Array; private next: Int32Array; private hn: number;
   private near: Uint8Array;
   stats = { flowBuilds: 0, flowMs: 0 };
+  eco: Eco;
   constructor(public grid: Grid, cap = 1200) {
-    this.cap = cap; const n = grid.n;
+    this.cap = cap; const n = grid.n; this.eco = new Eco(this);
     const mk = () => new Int32Array(cap);
     this.x = mk(); this.z = mk(); this.px = mk(); this.pz = mk(); this.vx = mk(); this.vz = mk(); this.tx = mk(); this.tz = mk(); this.flowId = mk(); this.lx = mk(); this.lz = mk();
     this.type = new Uint8Array(cap); this.team = new Uint8Array(cap); this.ord = new Uint8Array(cap); this.stall = new Uint16Array(cap); this.los = new Uint8Array(cap);
@@ -54,6 +56,7 @@ export class Sim {
     return j * n + i;
   }
   // --- enheter
+  setupVillage() { this.eco.setupWorld(cosA, sinA); }
   spawn(type: UType, team: number, wx: number, wz: number): number {
     if (this.count >= this.cap) return -1;
     const id = this.count++;
@@ -102,6 +105,8 @@ export class Sim {
     if (this.flowOrder.length > 24) { const old = this.flowOrder.shift()!; if (!this.activeFlow(old)) this.flows.delete(old); else this.flowOrder.push(old); }
     return f;
   }
+  invalidateFlows() { this.flows.clear(); this.flowOrder.length = 0; }
+  freeCell(i: number, j: number) { return this.nearestFree(i, j); }
   private activeFlow(cell: number) { for (let i = 0; i < this.count; i++) if (this.ord[i] && this.flowId[i] === cell) return true; return false; }
 
   /** Rak sikt över rutnätet (stegar 0,45 ruta). */
@@ -113,8 +118,23 @@ export class Sim {
   }
 
   private applyCmd(c: Cmd) {
-    if (c.type === 'stop') { for (const id of c.ids) if (id < this.count) { this.ord[id] = 0; } return; }
+    const e = this.eco;
+    if (c.type === 'gather') { e.gather(c.ids, c.node!); return; }
+    if (c.type === 'build') { e.build(c.ids, c.kind!, c.x!, c.z!); return; }
+    if (c.type === 'assist') { e.assist(c.ids, c.bld!); return; }
+    if (c.type === 'train') { e.train(c.bld!, c.utype!); return; }
+    if (c.type === 'cancel') { e.cancel(c.bld!, c.slot!); return; }
+    if (c.type === 'rally') { e.rally(c.bld!, c.x!, c.z!, c.node ?? -1); return; }
+    if (c.type === 'stop') { for (const id of c.ids) if (id < this.count) { this.ord[id] = 0; e.clear(id); } return; }
     if (c.type === 'move') {
+      for (const id of c.ids) if (id >= 0 && id < this.count) e.clear(id);
+      this.orderMove(c.ids, c.x!, c.z!);
+    }
+  }
+  /** Flytta enheter (utan att röra jobb). */
+  orderMove(idsIn: number[], x: number, z: number) {
+    const c = { ids: idsIn, x, z };
+    {
       const ids = c.ids.filter(i => i >= 0 && i < this.count).sort((a, b) => a - b);
       if (!ids.length) return;
       const g = this.grid; const cc = this.cellOf(c.x!, c.z!);
@@ -142,6 +162,7 @@ export class Sim {
   step() {
     // kommandon
     if (this.queue.length) { for (const c of this.queue) { this.log.push({ ...c, tick: this.tick }); this.applyCmd(c); } this.queue.length = 0; }
+    this.eco.step();
     const n = this.grid.n, g = this.grid, cnt = this.count;
     // spatialt rutnät (2x2-rutor)
     this.head.fill(-1);
@@ -176,7 +197,7 @@ export class Sim {
           if ((this.tick + i) % 4 === 0) this.los[i] = this.losClear(ux, uz, tx, tz) ? 1 : 0;
           let dirx = dx / dist, dirz = dz / dist;
           if (!this.los[i]) {
-            const f = this.flows.get(this.flowId[i]);
+            const f = this.flows.get(this.flowId[i]) ?? this.flowFor(this.flowId[i]);
             if (f) {
               // bilinjär blandning av flödesvektorer runt enheten
               const fx = ux - g.ox - 0.5, fz = uz - g.oz - 0.5, i0 = Math.floor(fx), j0 = Math.floor(fz), tx2 = fx - i0, tz2 = fz - j0;
@@ -210,7 +231,7 @@ export class Sim {
   hash(): number {
     let h = 0x811c9dc5;
     const mix = (v: number) => { h ^= v & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 8) & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 16) & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 24) & 0xff; h = Math.imul(h, 16777619); };
-    mix(this.tick); mix(this.count);
+    mix(this.tick); mix(this.count); this.eco.hash(mix);
     for (let i = 0; i < this.count; i++) { mix(this.x[i]); mix(this.z[i]); mix(this.ord[i]); mix(this.tx[i]); mix(this.tz[i]); }
     return h >>> 0;
   }

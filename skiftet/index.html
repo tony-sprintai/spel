@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="sv"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Skiftet · M1 enheter och rörelse</title>
+<title>Skiftet · M2 ekonomi och byggande</title>
 <style>
 :root{--bg:#1b1a17;--panel:#2a2620;--perg:#e8dfc8;--guld:#d6a83a;--brons:#9a6a32;--text:#f4efe1;--hot:#d9482b;--ok:#5fb85a}
 *{box-sizing:border-box}
@@ -35,10 +35,30 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:non
 #selpanel .tot{font:700 13px "Palatino Linotype",Georgia,serif;letter-spacing:.12em;text-transform:uppercase;color:var(--guld);margin-bottom:6px}
 #selpanel .chips{display:flex;gap:6px;flex-wrap:wrap}
 #selpanel .chip{padding:3px 10px;border-radius:999px;background:#3a3329;border:1px solid #9a6a3288;font-size:13px}
+#resbar{position:fixed;left:50%;top:12px;transform:translateX(-50%);display:flex;gap:10px;align-items:center;padding:7px 14px;border-radius:12px;background:linear-gradient(#2a2620ee,#221f1aee);border:1px solid #9a6a32aa;box-shadow:0 6px 20px #0009;z-index:5;font-size:15px}
+#resvals{display:flex;gap:16px}
+#resbar .r b{font-weight:700;margin-left:2px}
+#resbar .r0{color:#f2b36a}#resbar .r1{color:#c8956a}#resbar .r2{color:#6fe0c0}#resbar .rp{color:#e8dfc8}#resbar .rp.full b{color:#ff7a5a}
+#idle{padding:5px 12px;border-radius:999px;border:1px solid #9a6a3288;background:#3a3329;color:var(--text);cursor:pointer;font:inherit;font-size:13px}
+#idle.on{background:var(--guld);color:#201a10;font-weight:700;border-color:var(--guld)}
+#toast{position:fixed;left:50%;top:62px;transform:translateX(-50%);padding:6px 14px;border-radius:999px;background:#7a2a1ee6;color:#fff;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:6}
+#tip{position:fixed;display:none;padding:4px 9px;border-radius:8px;background:#1b1a17e6;border:1px solid #9a6a3266;font-size:12.5px;pointer-events:none;z-index:6;color:var(--perg)}
+#selpanel .btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+#selpanel button{padding:6px 12px;border-radius:9px;border:1px solid #9a6a32;background:#4a3d2c;color:var(--text);cursor:pointer;font:inherit;font-size:13.5px;text-align:left}
+#selpanel button:hover{filter:brightness(1.2)}
+#selpanel button.no{opacity:.5;border-color:#7a2a1e}
+#selpanel button small{display:block;font-size:11.5px;opacity:.8}
+#selpanel kbd{font:11px ui-monospace,monospace;background:#0006;border-radius:4px;padding:0 4px;margin-left:3px}
+#selpanel .sub{font-size:12px;color:#e8dfc8;opacity:.75;margin-top:6px}
+#selpanel .bar{height:8px;border-radius:5px;background:#0006;margin-top:4px;overflow:hidden}
+#selpanel .bar i{display:block;height:100%;background:var(--guld)}
+#selpanel .chip[data-a]{cursor:pointer}
+#selpanel{max-width:min(620px,calc(100% - 560px))}
 </style></head><body>
 <canvas id="c" tabindex="0"></canvas>
 <div id="selbox"></div><canvas id="mini" width="180" height="180"></canvas><div id="selpanel"></div>
-<div class="title">Skiftet<small>M1 enheter och rörelse · Havsfolkens tid</small></div>
+<div id="resbar"><div id="resvals"></div><button id="idle">Lediga: 0</button></div><div id="toast"></div><div id="tip"></div>
+<div class="title">Skiftet<small>M2 ekonomi och byggande · Havsfolkens tid</small></div>
 <div id="fps">… fps</div>
 <button id="gear" title="Inställningar (Esc)">⚙</button>
 <div id="panel">
@@ -55,7 +75,7 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:non
 </div>
 <button id="benchbtn" title="Mät bildtakt i 10 sekunder (tangent M)">Mät flyt (M)</button>
 <div id="card"><h3>Mätning</h3><pre id="cardtxt"></pre><button id="cardcopy">Kopiera</button><button id="cardclose">Stäng</button></div>
-<div id="hint" style="bottom:86px">Vänsterklick eller dra: markera · högerklick: flytta · X: stopp · Ctrl+1..9: grupp · mittenknapp dra: panorera · WASD · Q/E: vrid · M: mät flyt</div>
+<div id="hint" style="bottom:176px">Vänsterklick eller dra: markera · högerklick: flytta · X: stopp · H/L/G/K: bygg · Ctrl+1..9: grupp · mittenknapp dra: panorera · WASD · Q/E: vrid · M: mät flyt</div>
 <div id="loading">Skiftet</div>
 <script src="game.js"></script>
 </body></html>
