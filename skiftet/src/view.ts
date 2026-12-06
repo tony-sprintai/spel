@@ -287,7 +287,7 @@ export class SimView {
       }
       if (e.code === 'KeyC' && [...this.selected].some(i => this.sim.type[i] !== 0)) { this.amoveMode = true; this.canvas.style.cursor = 'crosshair'; this.ecoV.toast('Anfallsmarsch: klicka var de ska gå'); }
       if (e.code === 'Escape') { this.amoveMode = false; this.canvas.style.cursor = ''; }
-      if (e.code === 'KeyP') { this.paused = !this.paused; this.ecoV.toast(this.paused ? 'Pausat (P)' : 'Fortsätter'); }
+      if (e.code === 'KeyP') { this.paused = !this.paused; (window as any).__setPause?.(this.paused); }
       if (e.code === 'KeyX' && this.selected.size) this.sim.command({ type: 'stop', ids: [...this.selected].sort((a, b) => a - b) });
       if (e.code === 'KeyA' && e.ctrlKey) { e.preventDefault(); this.boxSelect(0, 0, innerWidth, innerHeight, false); }
     });

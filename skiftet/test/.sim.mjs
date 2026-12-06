@@ -73,6 +73,7 @@ var smoothstep = (a, b, x) => {
 // src/world.ts
 var noise = new Noise(7);
 var noise2 = new Noise(19);
+var WORLD_SEED = 7;
 var CENTER = { x: 2, z: 2 };
 function coastX(z) {
   return -36 + 11 * Math.sin(z * 0.045 + 1.3) + 5 * Math.sin(z * 0.11 + 0.4) + 4 * noise.n2(z * 0.03, 3.1);
@@ -228,9 +229,28 @@ function pickEnemySite() {
 }
 var ENEMY_SITE = pickEnemySite();
 if (ENEMY_SITE) PLACES.push({ id: "enemy", x: ENEMY_SITE.x, z: ENEMY_SITE.z, rot: 0, r: 20 });
+function reseed(seed) {
+  for (let k = 0; k < 40; k++) {
+    const sd = seed + k * 131;
+    noise = new Noise(sd);
+    noise2 = new Noise(19 + (sd - 7) * 13);
+    WORLD_SEED = sd;
+    const i = PLACES.findIndex((p) => p.id === "enemy");
+    if (i >= 0) PLACES.splice(i, 1);
+    ENEMY_SITE = pickEnemySite();
+    if (ENEMY_SITE) {
+      PLACES.push({ id: "enemy", x: ENEMY_SITE.x, z: ENEMY_SITE.z, rot: 0, r: 20 });
+      return sd;
+    }
+  }
+  return WORLD_SEED;
+}
 
 // src/scatter.ts
 var cache = null;
+function resetScatter() {
+  cache = null;
+}
 function genScatter() {
   if (cache) return cache;
   const rnd = mulberry32(2025);
@@ -774,6 +794,10 @@ var Eco = class {
       this.msg("K\xF6n \xE4r full", b.team);
       return;
     }
+    if (ut === 3 && this.sim.skifte.level[b.team] < 1) {
+      this.msg("L\xF6pare kr\xE4ver Skifte I", b.team);
+      return;
+    }
     const lack = this.canAfford(b.team, UCOST[ut]);
     if (lack >= 0) {
       this.msg("F\xF6r lite " + RES[lack], b.team);
@@ -1112,6 +1136,207 @@ var Fog = class {
   }
 };
 
+// src/sim/grid.ts
+var GRID_N = 160;
+function isWaterAt(x, z, sea) {
+  return heightAt(x, z) < sea + 0.25 || inPond(x, z, -1.5 + 5 * sea);
+}
+function buildWorldGrid(withWater = true) {
+  const n = GRID_N, ox = -80, oz = -80;
+  const blocked2 = new Uint8Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = ox + i + 0.5, z = oz + j + 0.5;
+    let b = withWater && isWaterAt(x, z, 0) || slopeAt(x, z) > 0.9;
+    if (!b && footprintBlocked(x, z, 0.1)) b = true;
+    blocked2[j * n + i] = b ? 1 : 0;
+  }
+  const sc = genScatter();
+  const stamp = (x, z, r) => {
+    const i0 = Math.floor(x - r - ox), i1 = Math.floor(x + r - ox), j0 = Math.floor(z - r - oz), j1 = Math.floor(z + r - oz);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      if (i < 0 || j < 0 || i >= n || j >= n) continue;
+      const cx = ox + i + 0.5, cz = oz + j + 0.5;
+      if (Math.hypot(cx - x, cz - z) <= r + 0.5) blocked2[j * n + i] = 1;
+    }
+  };
+  for (const t of sc.trees) stamp(t.x, t.z, 0.45);
+  for (const r of sc.rocks) if (r.s > 0.7) stamp(r.x, r.z, r.s * 0.85);
+  return { n, ox, oz, blocked: blocked2 };
+}
+function emptyGrid(n) {
+  return { n, ox: -n / 2, oz: -n / 2, blocked: new Uint8Array(n * n) };
+}
+
+// src/sim/skifte.ts
+var SHIFT_COST = [[350, 250, 0], [600, 0, 400]];
+var WARN_TICKS = 20 * 60;
+var FOLLOW_TICKS = 20 * 50;
+var EFTERSKEN = 20 * 90;
+var VARIANT = ["V\xE5tt", "Torrt"];
+var SEA_DELTA = [1.5, -1.2];
+var Skifte = class {
+  constructor(sim) {
+    this.sim = sim;
+    this.diff = null;
+    this.changed = [];
+    this.stage = 0;
+    this.level = [0, 0];
+    this.variants = [];
+    this.sea = 0;
+    this.lastDone = -1e9;
+    this.pending = null;
+    this.follow = [-1, -1];
+    this.initWater = null;
+    this.base = null;
+    this.water = null;
+  }
+  init() {
+    if (this.base) return;
+    const g = this.sim.grid, n = g.n;
+    this.base = buildWorldGrid(false).blocked;
+    this.water = new Uint8Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) this.water[j * n + i] = isWaterAt(g.ox + i + 0.5, g.oz + j + 0.5, 0) ? 1 : 0;
+    this.initWater = this.water.slice();
+  }
+  cost(team) {
+    const lv = this.level[team];
+    if (lv >= 2) return null;
+    if (lv === this.stage) {
+      if (this.pending || this.stage >= 2) return null;
+      return SHIFT_COST[this.stage];
+    }
+    const c = SHIFT_COST[lv];
+    const half = this.sim.tick - this.lastDone <= EFTERSKEN;
+    return half ? c.map((v) => v >> 1) : c;
+  }
+  isLeader(team) {
+    return this.level[team] === this.stage && this.stage < 2 && !this.pending;
+  }
+  start(team, variant) {
+    const e = this.sim.eco;
+    const c = this.cost(team);
+    if (!c || this.follow[team] >= 0) return;
+    for (let k = 0; k < 3; k++) if (e.res[team * 3 + k] < c[k]) {
+      e.msg("F\xF6r lite " + ["Mat", "Virke", "Malm"][[0, 1, 2].find((q) => e.res[team * 3 + q] < c[q])], team);
+      return;
+    }
+    for (let k = 0; k < 3; k++) e.res[team * 3 + k] -= c[k];
+    if (this.level[team] === this.stage) {
+      this.pending = { team, variant: variant === 1 ? 1 : 0, at: this.sim.tick + WARN_TICKS };
+      e.events.push({ kind: "shift", text: "warn", node: this.pending.variant, bld: this.stage });
+    } else this.follow[team] = this.sim.tick + FOLLOW_TICKS;
+  }
+  step() {
+    const s = this.sim;
+    if (this.pending && s.tick >= this.pending.at) {
+      const p = this.pending;
+      this.pending = null;
+      this.apply(p.variant);
+      this.stage++;
+      this.level[p.team] = this.stage;
+      this.lastDone = s.tick;
+      this.variants.push(p.variant);
+      s.eco.events.push({ kind: "shift", text: "done", node: p.variant, bld: this.stage });
+    }
+    for (let t = 0; t < 2; t++) if (this.follow[t] >= 0 && s.tick >= this.follow[t]) {
+      this.follow[t] = -1;
+      this.level[t] = Math.min(this.stage, this.level[t] + 1);
+      s.eco.events.push({ kind: "shift", text: "follow", unit: t });
+    }
+  }
+  /** Ändrar kartan: havsnivå, vattenrutor, byggnader, fyndigheter och nya fyndigheter. */
+  apply(variant) {
+    this.init();
+    const s = this.sim, g = s.grid, n = g.n, e = s.eco;
+    const old = this.water;
+    const base = this.base;
+    const newSea = this.sea + SEA_DELTA[variant];
+    const nw = new Uint8Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) nw[j * n + i] = isWaterAt(g.ox + i + 0.5, g.oz + j + 0.5, newSea) ? 1 : 0;
+    const covered = (cx, cz) => {
+      for (const b of e.buildings) {
+        if (b.dead || b.kind === BK.field) continue;
+        if (e.distToBld(b, cx, cz) < 0.6) return true;
+      }
+      return false;
+    };
+    const flooded = [], dried = [];
+    for (let k = 0; k < n * n; k++) {
+      if (old[k] === nw[k]) continue;
+      const cx = g.ox + k % n + 0.5, cz = g.oz + (k / n | 0) + 0.5;
+      if (nw[k]) {
+        g.blocked[k] = 1;
+        flooded.push(k);
+      } else if (!base[k] && !covered(cx, cz)) {
+        g.blocked[k] = 0;
+        dried.push(k);
+      }
+    }
+    if (!this.diff) this.diff = new Int8Array(n * n);
+    for (let k = 0; k < n * n; k++) this.diff[k] = nw[k] === this.initWater[k] ? 0 : nw[k] ? 1 : -1;
+    this.changed = [...flooded, ...dried].map((k) => ({ x: g.ox + k % n + 0.5, z: g.oz + (k / n | 0) + 0.5 }));
+    this.water = nw;
+    this.sea = newSea;
+    s.invalidateFlows();
+    for (const b of e.buildings) {
+      if (b.dead) continue;
+      const c = s.cellOf(b.x, b.z);
+      if (c.i >= 0 && c.j >= 0 && c.i < n && c.j < n && nw[c.j * n + c.i] && old[c.j * n + c.i] === 0) e.destroy(b.id);
+    }
+    for (let i = 0; i < s.count; i++) {
+      if (!s.combat.alive[i]) continue;
+      if (s.blockedFx(s.x[i], s.z[i])) {
+        const c = s.cellOf(s.x[i] / FX, s.z[i] / FX);
+        const cell = s.freeCell(c.i, c.j);
+        s.x[i] = s.px[i] = (g.ox + cell % n + 0.5) * FX | 0;
+        s.z[i] = s.pz[i] = (g.oz + (cell / n | 0) + 0.5) * FX | 0;
+        s.ord[i] = 0;
+        e.clear(i);
+      }
+    }
+    e.nodes.forEach((nd, k) => {
+      if (!nd.alive || nd.kind === "field") return;
+      const c = s.cellOf(nd.x, nd.z);
+      const wet = c.i >= 0 && c.j >= 0 && nw[c.j * n + c.i] && !old[c.j * n + c.i];
+      const dies = wet || variant === 1 && nd.kind === "bus" && nd.idx % 5 < 3 || variant === 0 && nd.kind === "ore" && heightAt(nd.x, nd.z) < newSea + 0.9;
+      if (dies) {
+        nd.alive = false;
+        e.events.push({ kind: "depleted", node: k });
+      }
+    });
+    const add = (cells, make, max, gap, ok) => {
+      const picked = [];
+      for (const k of cells) {
+        if (picked.length >= max) break;
+        if (!ok(k)) continue;
+        const x = g.ox + k % n + 0.5, z = g.oz + (k / n | 0) + 0.5;
+        if (picked.some((p) => Math.hypot(p.x - x, p.z - z) < gap)) continue;
+        picked.push({ x, z });
+        const nd = make(x, z);
+        e.nodes.push(nd);
+        e.events.push({ kind: "node", node: e.nodes.length - 1 });
+      }
+    };
+    const freeNb = (k) => {
+      let c = 0;
+      for (const d of [1, -1, n, -n]) {
+        const q = k + d;
+        if (q >= 0 && q < n * n && !g.blocked[q]) c++;
+      }
+      return c;
+    };
+    if (variant === 1) add(dried, (x, z) => ({ x, z, type: NT_ORE, kind: "ore", idx: -1, amt: 500, alive: true, reach: 2.4, bld: -1 }), 6, 11, (k) => freeNb(k) >= 3);
+    else add(flooded, (x, z) => ({ x, z, type: NT_MAT, kind: "reed", idx: -1, amt: 250, alive: true, reach: 2.6, bld: -1 }), 14, 7, (k) => freeNb(k) >= 1);
+    void NT_FIELD;
+  }
+  hash(mix) {
+    mix(this.stage);
+    mix(this.level[0] * 3 + this.level[1]);
+    mix(Math.round(this.sea * 100));
+    mix(this.pending ? this.pending.at : 0);
+  }
+};
+
 // src/sim/sim.ts
 var TICK_HZ = 20;
 var DT = 1 / TICK_HZ;
@@ -1135,6 +1360,7 @@ var Sim = class {
     this.ais = [];
     this.winner = -1;
     this.endTick = 0;
+    this.reason = "";
     const grid = { n: gridIn.n, ox: gridIn.ox, oz: gridIn.oz, blocked: gridIn.blocked.slice() };
     this.grid = grid;
     this.cap = cap;
@@ -1142,6 +1368,7 @@ var Sim = class {
     this.eco = new Eco(this);
     this.combat = new Combat(this);
     this.fog = new Fog(this);
+    this.skifte = new Skifte(this);
     const mk = () => new Int32Array(cap);
     this.x = mk();
     this.z = mk();
@@ -1362,6 +1589,10 @@ var Sim = class {
   }
   applyCmd(c) {
     const e = this.eco;
+    if (c.type === "shift") {
+      this.skifte.start(c.team ?? 0, c.kind ?? 0);
+      return;
+    }
     if (c.type === "attack") {
       this.combat.attack(c.ids, c.target ?? -1, c.tbld ?? -1);
       return;
@@ -1459,6 +1690,7 @@ var Sim = class {
     }
     this.eco.step();
     this.combat.step();
+    this.skifte.step();
     if (this.tick % 4 === 0) this.fog.step();
     if (this.winner < 0) {
       for (const a of this.ais) a.step();
@@ -1589,15 +1821,25 @@ var Sim = class {
     for (const b of this.eco.buildings) if (b.team === team && !b.dead && b.done && (b.kind === 0 || b.kind === 4)) return false;
     return true;
   }
+  /** Datorn ger upp när härden är borta, armén nästan slut och tre minuter gått: ingen jakt på gömda arbetare. */
+  capitulates(team) {
+    if (!this.ais.some((a) => a.team === team) || this.tick < 20 * 60 * 3) return false;
+    if (this.eco.buildings.some((b) => b.team === team && !b.dead && b.done && b.kind === 0)) return false;
+    let sol = 0;
+    for (let i = 0; i < this.count; i++) if (this.team[i] === team && this.combat.alive[i] && this.type[i] !== 0) sol++;
+    return sol < 3;
+  }
   checkEnd() {
     const d0 = this.defeated(0), d1 = this.defeated(1);
-    if (d1) {
-      this.winner = 0;
+    const end = (w, r) => {
+      this.winner = w;
       this.endTick = this.tick;
-    } else if (d0) {
-      this.winner = 1;
-      this.endTick = this.tick;
-    }
+      this.reason = r;
+    };
+    if (d1) end(0, "bas");
+    else if (d0) end(1, "bas");
+    else if (this.capitulates(1)) end(0, "kapitulation");
+    else if (this.capitulates(0)) end(1, "kapitulation");
   }
   /** FNV-1a över alla enheters tillstånd. */
   hash() {
@@ -1618,6 +1860,7 @@ var Sim = class {
     this.eco.hash(mix);
     this.combat.hash(mix);
     this.fog.hash(mix);
+    this.skifte.hash(mix);
     for (let i = 0; i < this.count; i++) {
       mix(this.x[i]);
       mix(this.z[i]);
@@ -1670,41 +1913,18 @@ function sinA(a) {
   return SIN[idxOf(a)];
 }
 
-// src/sim/grid.ts
-var GRID_N = 160;
-function buildWorldGrid() {
-  const n = GRID_N, ox = -80, oz = -80;
-  const blocked2 = new Uint8Array(n * n);
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = ox + i + 0.5, z = oz + j + 0.5;
-    const h = heightAt(x, z);
-    let b = h < 0.25 || slopeAt(x, z) > 0.9 || inPond(x, z, -1.5);
-    if (!b && footprintBlocked(x, z, 0.1)) b = true;
-    blocked2[j * n + i] = b ? 1 : 0;
-  }
-  const sc = genScatter();
-  const stamp = (x, z, r) => {
-    const i0 = Math.floor(x - r - ox), i1 = Math.floor(x + r - ox), j0 = Math.floor(z - r - oz), j1 = Math.floor(z + r - oz);
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      if (i < 0 || j < 0 || i >= n || j >= n) continue;
-      const cx = ox + i + 0.5, cz = oz + j + 0.5;
-      if (Math.hypot(cx - x, cz - z) <= r + 0.5) blocked2[j * n + i] = 1;
-    }
-  };
-  for (const t of sc.trees) stamp(t.x, t.z, 0.45);
-  for (const r of sc.rocks) if (r.s > 0.7) stamp(r.x, r.z, r.s * 0.85);
-  return { n, ox, oz, blocked: blocked2 };
-}
-function emptyGrid(n) {
-  return { n, ox: -n / 2, oz: -n / 2, blocked: new Uint8Array(n * n) };
-}
-
 // src/sim/ai.ts
 var LEVELS = [
-  { name: "L\xE4rling", workers: 14, wave0: 11, waveGrow: 3, grace: 20 * 60 * 5, period: 24, barracks: 1 },
-  { name: "Ges\xE4ll", workers: 22, wave0: 14, waveGrow: 4, grace: 20 * 60 * 3.5, period: 12, barracks: 2 },
-  { name: "M\xE4stare", workers: 30, wave0: 18, waveGrow: 5, grace: 20 * 60 * 2.5, period: 6, barracks: 3 }
+  { name: "L\xE4rling", workers: 14, wave0: 11, waveGrow: 3, grace: 20 * 60 * 6.5, period: 24, barracks: 1 },
+  { name: "Ges\xE4ll", workers: 22, wave0: 16, waveGrow: 4, grace: 20 * 60 * 5, period: 12, barracks: 2 },
+  { name: "M\xE4stare", workers: 34, wave0: 24, waveGrow: 6, grace: 20 * 60 * 4, period: 6, barracks: 3 }
 ];
+var PERSONAS = ["Vargen", "Bonden"];
+function makeCfg(level, persona) {
+  const b = LEVELS[level];
+  if (persona === 0) return { ...b, name: b.name + " (Vargen)", workers: b.workers - 1, wave0: b.wave0, waveGrow: b.waveGrow, grace: Math.round(b.grace * 0.9), barracks: b.barracks };
+  return { ...b, name: b.name + " (Bonden)", workers: b.workers + 6, wave0: b.wave0 + 6, waveGrow: b.waveGrow + 2, grace: Math.round(b.grace * 1.25) };
+}
 var Ai = class {
   constructor(sim, team, cfg) {
     this.sim = sim;
@@ -1712,10 +1932,34 @@ var Ai = class {
     this.cfg = cfg;
     this.waving = false;
     this.launched = 0;
+    /** Skiften: leder när kartan ändras första gången efter 4,5 min och andra efter 9 min; följer annars efter ledaren. */
+    this.saving = false;
     this.thr = cfg.wave0;
   }
+  persona() {
+    return this.cfg.name.includes("Bonden") ? 1 : 0;
+  }
+  skifte() {
+    this.saving = false;
+    const s = this.sim, sk = s.skifte, t = this.team;
+    const c = sk.cost(t);
+    if (!c || sk.follow[t] >= 0) return;
+    const e = s.eco, afford = [0, 1, 2].every((k) => e.res[t * 3 + k] >= c[k] + 40);
+    if (sk.level[t] < sk.stage) {
+      if (afford) this.cmd({ type: "shift", ids: [], kind: 0 });
+      else this.saving = true;
+      return;
+    }
+    const when = sk.stage === 0 ? 20 * 60 * 4.5 : 20 * 60 * 9;
+    if (s.tick < when) return;
+    if (!afford) {
+      this.saving = true;
+      return;
+    }
+    this.cmd({ type: "shift", ids: [], kind: sk.stage === 0 ? this.persona() : 1 - (sk.variants[0] ?? 0) });
+  }
   cmd(c) {
-    this.sim.command({ ...c, ai: true });
+    this.sim.command({ ...c, ai: true, team: this.team });
   }
   spot(kind, hx, hz) {
     const e = this.sim.eco;
@@ -1728,6 +1972,7 @@ var Ai = class {
   step() {
     const s = this.sim, e = s.eco, t = this.team, cfg = this.cfg;
     if ((s.tick + t * 3) % cfg.period !== 0) return;
+    this.skifte();
     const hearth = e.buildings.find((b) => b.team === t && b.kind === BK.hearth && b.done && !b.dead);
     const res = (k) => e.res[t * 3 + k];
     const afford = (c) => res(0) >= c[0] && res(1) >= c[1] && res(2) >= c[2];
@@ -1751,7 +1996,7 @@ var Ai = class {
     if (hearth && ws.length + hearth.queue.length < cfg.workers && hearth.queue.length < 2 && afford(UCOST[0]) && e.pop(t) < e.popCap(t)) this.cmd({ type: "train", ids: [], bld: hearth.id, utype: 0 });
     const needHouse = e.pop(t) + 4 >= e.popCap(t) && e.popCap(t) < 150;
     const builder = () => idle[0] ?? ws.find((i) => e.job[i] === 1 || e.job[i] === 2);
-    if (!building && home && ws.length) {
+    if (!building && home && ws.length && !(this.saving && !needHouse)) {
       if (needHouse && res(1) >= BCOST[BK.house][1]) {
         const p = this.spot(BK.house, hx, hz), b = builder();
         if (p && b !== void 0) {
@@ -1763,12 +2008,12 @@ var Ai = class {
       }
     }
     const nField = e.buildings.filter((b) => b.team === t && b.kind === BK.field && !b.dead).length;
-    if (!building && home && res(1) >= 60 && cnt[NT_MAT] + cnt[NT_FIELD] > nField * FIELD_SLOTS - 1 && ws.length >= 8) {
+    if (!building && !this.saving && home && res(1) >= 60 && cnt[NT_MAT] + cnt[NT_FIELD] > nField * FIELD_SLOTS - 1 && ws.length >= 8) {
       const p = this.spot(BK.field, hx, hz), b = builder();
       if (p && b !== void 0 && nField < 6) this.cmd({ type: "build", ids: [b], kind: BK.field, x: p.x, z: p.z });
     }
     const stores = e.buildings.filter((b) => b.team === t && b.kind === BK.store && !b.dead).length;
-    if (!building && res(1) >= 60 && stores < 4 && ws.length >= 8) {
+    if (!building && !this.saving && res(1) >= 60 && stores < 4 && ws.length >= 8) {
       let far = -1, fd = 15;
       for (const w of ws) {
         const j = e.job[w];
@@ -1798,7 +2043,7 @@ var Ai = class {
       }
     }
     const total = Math.max(1, ws.length);
-    const want = [0.6, 0.28, 0.12];
+    const want = this.saving ? [0.4, 0.5, 0.1] : [0.6, 0.28, 0.12];
     for (const w of idle) {
       let bt = NT_MAT, bd = -9;
       for (const ty of [NT_MAT, NT_WOOD, NT_ORE]) {
@@ -1820,7 +2065,7 @@ var Ai = class {
       }
     }
     for (const b of bars) {
-      if (!b.done || b.queue.length >= 2) continue;
+      if (!b.done || b.queue.length >= 2 || this.saving && e.pop(t) > 14) continue;
       const order = types[1] * 0.5 <= types[2] * 0.83 ? [1, 2, 3] : [2, 1, 3];
       if (types[3] * 5 > (types[1] + types[2] + 3) * 1.5) order.splice(order.indexOf(3), 1);
       for (const u of order) if (afford(UCOST[u]) && e.pop(t) < e.popCap(t) && (ws.length >= Math.min(cfg.workers, 12) || res(0) > 250)) {
@@ -1831,9 +2076,10 @@ var Ai = class {
     }
     const foes = this.sim.eco.buildings.filter((b) => b.team !== t && !b.dead && b.kind !== BK.field);
     let threat = -1;
-    if (home) for (let i = 0; i < s.count; i++) {
+    const mine = e.buildings.filter((b) => b.team === t && !b.dead && b.kind !== BK.field);
+    if (mine.length) for (let i = 0; i < s.count && threat < 0; i++) {
       if (s.team[i] === t || !s.combat.alive[i]) continue;
-      if (Math.hypot(s.x[i] / FX - hx, s.z[i] / FX - hz) < 18) {
+      for (const b of mine) if (Math.hypot(s.x[i] / FX - b.x, s.z[i] / FX - b.z) < 18) {
         threat = i;
         break;
       }
@@ -1845,7 +2091,7 @@ var Ai = class {
       return;
     }
     const known = s.tick > 20 * 60 * 3.5 || foes.some((b) => s.fog.at(t, b.x, b.z) > 0);
-    if (!this.waving && sol.length >= this.thr && s.tick >= cfg.grace && known && foes.length) {
+    if (!this.waving && sol.length >= Math.max(5, this.thr - Math.max(0, Math.floor((s.tick - cfg.grace) / (20 * 60 * 2))) * 2) && s.tick >= cfg.grace && known && foes.length) {
       this.waving = true;
       this.launched = sol.length;
       this.thr += cfg.waveGrow;
@@ -1889,8 +2135,11 @@ export {
   Combat,
   DMG,
   DT,
+  EFTERSKEN,
+  ENEMY_SITE,
   Eco,
   FIELD_SLOTS,
+  FOLLOW_TICKS,
   FX,
   GRID_N,
   HP,
@@ -1899,19 +2148,29 @@ export {
   NT_MAT,
   NT_ORE,
   NT_WOOD,
+  PERSONAS,
   POP_BASE,
   POP_HOUSE,
   POP_MAX,
   RANGE,
   RES,
+  SEA_DELTA,
+  SHIFT_COST,
   SIGHT,
   SPEED,
   Sim,
+  Skifte,
   TICK_HZ,
   TRAINS,
   TYPE_NAMES,
   UCOST,
   UTIME,
+  VARIANT,
+  WARN_TICKS,
   buildWorldGrid,
-  emptyGrid
+  emptyGrid,
+  isWaterAt,
+  makeCfg,
+  reseed,
+  resetScatter
 };

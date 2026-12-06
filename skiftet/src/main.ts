@@ -116,7 +116,7 @@ const $ = (id: string) => document.getElementById(id)!;
 const fpsEl = $('fps'), panel = $('panel');
 let playDay = false; let hour = startHour;
 $('gear').onclick = () => { panel.style.display = panel.style.display === 'block' ? 'none' : 'block'; };
-addEventListener('keydown', e => { if (e.code === 'Escape') panel.style.display = panel.style.display === 'block' ? 'none' : 'block'; if (e.code === 'F3') $('fps').style.display = $('fps').style.display === 'none' ? 'block' : 'none'; });
+addEventListener('keydown', e => { if (e.code === 'Escape' && view.started && view.sim.winner < 0) { if (panel.style.display === 'block') panel.style.display = 'none'; else setPause(!view.paused); } if (e.code === 'F3') $('fps').style.display = $('fps').style.display === 'none' ? 'block' : 'none'; });
 document.querySelectorAll('#qrow button').forEach(b => (b as HTMLElement).onclick = () => { const v = (b as HTMLElement).dataset.q!; if (v === 'auto') { auto = true; autoT = 0; setQuality('med'); } else { auto = false; setQuality(v as Q); } });
 ($('hour') as HTMLInputElement).oninput = (e) => { hour = parseFloat((e.target as HTMLInputElement).value); setHour(hour); };
 function setHour(h: number) { hour = ((h % 24) + 24) % 24; atmo.update(hour); ($('hour') as HTMLInputElement).value = String(hour); const hh = Math.floor(hour), mm = Math.floor((hour - hh) * 60); $('hlab').textContent = String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0'); renderer.toneMappingExposure = atmo.exposure; }
@@ -215,3 +215,15 @@ try { volEl.value = localStorage.getItem('skiftet.vol') ?? '0.5'; } catch { /* *
 volEl.oninput = () => { try { localStorage.setItem('skiftet.vol', volEl.value); } catch { /* */ } applyVol(); };
 muteEl.onclick = () => { try { localStorage.setItem('skiftet.mute', localStorage.getItem('skiftet.mute') === '1' ? '0' : '1'); } catch { /* */ } applyVol(); };
 applyVol();
+
+// pausmeny, omstart och nytt parti
+const pm = $('pausemenu');
+function setPause(on: boolean) { view.paused = on; pm.style.display = on ? 'flex' : 'none'; }
+(window as any).__setPause = setPause;
+const restart = () => { if (confirm('Starta om partiet från början? Ej sparade framsteg går förlorade.')) location.href = location.pathname + '?start=1&ai=' + view.level + '&p=' + view.persona + '&seed=' + mapSeed; };
+const newGame = () => { if (confirm('Avsluta partiet och gå till startmenyn? Spara först om du vill fortsätta senare.')) location.href = location.pathname + '?seed=' + mapSeed; };
+$('pm-resume').onclick = () => setPause(false); $('pm-restart').onclick = restart; $('pm-new').onclick = newGame;
+$('pm-save').onclick = () => { view.save(); view.ecoV.toast('Partiet sparat'); };
+$('restartbtn').onclick = restart; $('newbtn').onclick = newGame;
+addEventListener('keydown', e => { if (e.code === 'KeyP' && view.started && view.sim.winner < 0) setPause(view.paused); });
+$('tomenu').onclick = () => { location.href = location.pathname + '?seed=' + mapSeed; };
