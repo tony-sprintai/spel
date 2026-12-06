@@ -7,7 +7,7 @@ import { theme } from './theme';
 import { EcoView } from './ecoview';
 import { FogView, CombatView } from './combatview';
 import { BK } from './sim/eco';
-import { Ai, LEVELS } from './sim/ai';
+import { Ai, LEVELS, makeCfg } from './sim/ai';
 
 const NAMES = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding'];
 const TNAME: UnitType[] = ['worker', 'holder', 'slinger', 'runner', 'chief'];
@@ -86,12 +86,12 @@ export class SimView {
   visible(i: number) { return this.sim.combat.alive[i] === 1 && (this.sim.team[i] === 0 || this.sim.fog.at(0, this.sim.wx(i), this.sim.wz(i)) === 2); }
 
   // --- spara och ladda: simen är deterministisk, så ett sparat parti är nivå, tick och spelarens kommandon
-  private saveT = 0; private tipsT = 0; private tipOff = false; private replay: { tick: number; cmds: any[]; i: number } | null = null;
-  save() { try { localStorage.setItem('skiftet.save', JSON.stringify({ v: 1, level: this.level, tick: this.sim.tick, log: this.sim.log.filter(c => !c.ai) })); } catch { /* fullt lager */ } }
+  private saveT = 0; private tipsT = 0; private tipOff = false; private tutIdx = 0; private replay: { tick: number; cmds: any[]; i: number } | null = null;
+  save() { try { localStorage.setItem('skiftet.save', JSON.stringify({ v: 2, seed: (window as any).__seed, level: this.level, persona: this.persona, tick: this.sim.tick, log: this.sim.log.filter(c => !c.ai) })); } catch { /* fullt lager */ } }
   static hasSave() { try { return !!localStorage.getItem('skiftet.save'); } catch { return false; } }
   load() {
-    const raw = localStorage.getItem('skiftet.save'); if (!raw) return; const d = JSON.parse(raw);
-    this.level = d.level; this.sim.ais.push(new Ai(this.sim, 1, LEVELS[d.level])); this.replay = { tick: d.tick, cmds: d.log, i: 0 };
+    const raw = localStorage.getItem('skiftet.save'); if (!raw) return; const d = JSON.parse(raw); if (d.seed && d.seed !== (window as any).__seed) { location.href = location.pathname + '?seed=' + d.seed + '&load=1'; return; }
+    this.level = d.level; this.persona = d.persona ?? 0; this.sim.ais.push(new Ai(this.sim, 1, makeCfg(d.level, this.persona))); this.replay = { tick: d.tick, cmds: d.log, i: 0 };
     this.started = true; $('menu').style.display = 'none'; this.ecoV.toast('Laddar sparat parti …');
   }
   private stepReplay() {
@@ -106,6 +106,18 @@ export class SimView {
     const e = this.sim.eco, s = this.sim; const el = $('tip2'); if (this.tipOff || this.sim.winner >= 0) { el.style.display = 'none'; return; }
     const pop = e.pop(0, false), cap = e.popCap(0); let gathering = 0, soldiers = 0; for (let i = 0; i < s.count; i++) if (s.team[i] === 0 && s.combat.alive[i]) { if (s.type[i] === 0 && e.job[i] >= 1 && e.job[i] <= 3) gathering++; else if (s.type[i] !== 0) soldiers++; }
     const idle = e.idleWorkers(0).length; const hearth = e.buildings[0];
+    const P = (f: (c: any) => boolean) => () => s.log.some(c => !c.ai && (c.team ?? 0) === 0 && f(c));
+    const steps: [string, () => boolean][] = [
+      ['Markera arbetare (vänsterklick eller dra en ruta) och högerklicka på en bärbuske, ett träd eller en åker.', P(c => c.type === 'gather')],
+      ['Klicka på Hjärtat och träna en arbetare (T). Fler arbetare ger mer Mat och Virke.', P(c => c.type === 'train' && c.utype === 0)],
+      ['Bygg ett Hus: markera arbetare, tryck H och klicka på marken. Huset höjer folkgränsen.', P(c => c.type === 'build' && c.kind === 1)],
+      ['Bygg en Kasern med K. Den behöver Virke.', P(c => c.type === 'build' && c.kind === 4)],
+      ['Klicka på Kasernen och träna soldater: Hållare, Kastare och Löpare (Löpare kräver Skifte).', P(c => c.type === 'train' && c.utype !== 0)],
+      ['Markera soldater, tryck C och klicka mot datorns bas långt bort: anfallsmarsch.', P(c => c.type === 'move' && c.amove)],
+      ['Skifte: ändra kartan med Skifte-knappen uppe i mitten. Vått eller Torrt, du har en minuts förvarning.', P(c => c.type === 'shift')],
+    ];
+    while (this.tutIdx < steps.length && steps[this.tutIdx][1]()) this.tutIdx++;
+    if (this.tutIdx < steps.length && s.tick < 20 * 60 * 25) { el.style.display = 'block'; $('tip2txt').textContent = `Steg ${this.tutIdx + 1} av ${steps.length}: ${steps[this.tutIdx][0]}`; return; }
     let t = '';
     if (s.tick < 20 * 90 && !this.sim.log.some(c => c.type === 'gather' && !c.ai && c.tick > 5)) t = 'Markera arbetare (vänsterklick eller dra en ruta) och högerklicka på en bärbuske, ett träd eller en åker för att samla.';
     else if (idle > 0 && s.tick > 20 * 20) t = `${idle} arbetare står stilla. Tryck på Lediga uppe i mitten, eller punkt, och ge dem något att göra.`;
@@ -116,15 +128,16 @@ export class SimView {
     else if (soldiers >= 10) t = 'Markera soldater och tryck C, sedan klicka, för anfallsmarsch. Datorns bas ligger långt bort. Förstör dess Hjärta och Kasern för att vinna.';
     if (!t || hearth.dead) { el.style.display = 'none'; return; } el.style.display = 'block'; $('tip2txt').textContent = t;
   }
-  start(level: number) {
+  persona = 0;
+  start(level: number, persona = 0) {
     try { localStorage.removeItem('skiftet.save'); } catch { /* */ }
-    this.level = level; this.started = true; this.sim.ais.push(new Ai(this.sim, 1, LEVELS[level]));
-    $('menu').style.display = 'none'; this.ecoV.toast('Lycka till! Datorn spelar som ' + LEVELS[level].name.toLowerCase());
+    this.level = level; this.persona = persona; this.started = true; this.sim.ais.push(new Ai(this.sim, 1, makeCfg(level, persona)));
+    $('menu').style.display = 'none'; this.ecoV.toast('Lycka till! Datorn är ' + makeCfg(level, persona).name);
   }
   private checkOver() {
-    if (this.over || this.sim.winner < 0) return; this.over = true; const w = this.sim.winner === 0; const m = Math.floor(this.sim.endTick / 1200), sc = Math.floor((this.sim.endTick % 1200) / 20);
+    if (this.over || this.sim.winner < 0) return; this.over = true; const w = this.sim.winner === 0; const cap = this.sim.reason === 'kapitulation'; const m = Math.floor(this.sim.endTick / 1200), sc = Math.floor((this.sim.endTick % 1200) / 20);
     $('overtitle').textContent = w ? 'Seger' : 'Nederlag'; $('overtitle').className = w ? 'win' : 'lose';
-    $('overtxt').textContent = `${w ? 'Datorns bas föll' : 'Din bas föll'} efter ${m} min ${sc} s. Du besegrade ${this.sim.combat.kills[0]} fiender och förlorade ${this.sim.combat.kills[1]}.`;
+    $('overtxt').textContent = `${w ? (cap ? 'Datorn gav upp: Hjärtat föll och armén var slut' : 'Datorns bas föll') : (cap ? 'Du gav upp' : 'Din bas föll')} efter ${m} min ${sc} s. Du besegrade ${this.sim.combat.kills[0]} fiender och förlorade ${this.sim.combat.kills[1]}.`;
     $('over').style.display = 'flex';
   }
 

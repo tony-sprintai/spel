@@ -3,8 +3,9 @@ import { Noise, clamp, lerp, smoothstep, mulberry32 } from './noise';
 export const SEA = 0;
 export const WORLD = 240;           // terrängens bredd i enheter, centrerad i origo
 export const PLAY = 70;             // kameran hålls inom +-PLAY
-export const noise = new Noise(7);
-const noise2 = new Noise(19);
+export let noise = new Noise(7);
+let noise2 = new Noise(19);
+export let WORLD_SEED = 7;
 
 export const CENTER = { x: 2, z: 2 };
 
@@ -132,5 +133,15 @@ function pickEnemySite(): { x: number; z: number } | null {
   }
   return best;
 }
-export const ENEMY_SITE = pickEnemySite();
+export let ENEMY_SITE = pickEnemySite();
 if (ENEMY_SITE) PLACES.push({ id: 'enemy', x: ENEMY_SITE.x, z: ENEMY_SITE.z, rot: 0, r: 20 });
+/** Ny karta ur ett frö. Anropas före allt som bygger världen. Provar närliggande frön tills en fiendebas får plats. Returnerar fröet som används. */
+export function reseed(seed: number): number {
+  for (let k = 0; k < 40; k++) {
+    const sd = seed + k * 131; noise = new Noise(sd); noise2 = new Noise(19 + (sd - 7) * 13); WORLD_SEED = sd;
+    const i = PLACES.findIndex(p => p.id === 'enemy'); if (i >= 0) PLACES.splice(i, 1);
+    ENEMY_SITE = pickEnemySite();
+    if (ENEMY_SITE) { PLACES.push({ id: 'enemy', x: ENEMY_SITE.x, z: ENEMY_SITE.z, rot: 0, r: 20 }); return sd; }
+  }
+  return WORLD_SEED;
+}

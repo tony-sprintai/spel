@@ -6,6 +6,7 @@ export interface Rock { x: number; z: number; s: number; rot: number }
 export interface Scatter { cyp: Cand[]; oli: Cand[]; pin: Cand[]; bus: Cand[]; rocks: Rock[]; ao: { x: number; z: number; r: number; a: number }[]; trees: { x: number; z: number; r: number }[] }
 
 let cache: Scatter | null = null;
+export function resetScatter() { cache = null; }
 export function genScatter(): Scatter {
   if (cache) return cache;
   const rnd = mulberry32(2025);

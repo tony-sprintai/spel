@@ -4,6 +4,7 @@ import { Builder, mat, ico, cone } from './geom';
 import { heightAt, FOOT } from './world';
 import { RES, BK, BNAME, BCOST, BSIZE, BTIME, TRAINS, UCOST, UTIME, RNode } from './sim/eco';
 import type { SimView } from './view';
+import { VARIANT } from './sim/skifte';
 
 const UNAME = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding'];
 const $ = (id: string) => document.getElementById(id)!;
@@ -15,7 +16,7 @@ export class EcoView {
   meshes: (THREE.Object3D | null)[] = []; nStatic: number; selBld = -1; placing = 0; shiftKeep = false;
   private ghost: THREE.Mesh | null = null; private ghostGeo: Record<number, THREE.BufferGeometry> = {}; private ghostPos = { x: 0, z: 0, ok: false };
   private matA = buildingMaterial('A'); private matB = buildingMaterial('B'); private ray = new THREE.Raycaster(); private houseN = 3;
-  private berries: THREE.InstancedMesh; private ores: THREE.InstancedMesh; private berryIdx = new Map<number, number>(); private oreIdx = new Map<number, number>();
+  private berries: THREE.InstancedMesh; private ores: THREE.InstancedMesh; private reeds: THREE.InstancedMesh; private reedIdx = new Map<number, number>(); private oreN = 0; private berryIdx = new Map<number, number>(); private oreIdx = new Map<number, number>();
   private sig = ''; private sigT = 0; private lastNodeTip = -1; private toastT = 0; private mouse = { x: 0, y: 0 };
   private collapse = new Map<number, number>(); private statics: THREE.Object3D[]; private outline: THREE.LineLoop;
   constructor(private v: SimView, private scene: THREE.Scene, staticByName: Record<string, THREE.Object3D>, private hideProp: (k: string, i: number) => void) {
@@ -27,16 +28,18 @@ export class EcoView {
     const nb = eco.nodes.filter(n => n.kind === 'bus').length, no = eco.nodes.filter(n => n.kind === 'ore').length;
     this.berries = new THREE.InstancedMesh(bgeo, new THREE.MeshStandardMaterial({ color: 0xc8283c, roughness: 0.5, emissive: 0x3a0610 }), Math.max(1, nb));
     const og = new Builder(); for (let k = 0; k < 5; k++) { const a = k * 1.3; og.add(cone(0.34, 1.3 + (k % 3) * 0.35, 5), mat(Math.cos(a) * 0.7, 0.2, Math.sin(a) * 0.7, 1, 1, 1, 0.15 * k, a, 0.2), 0xffffff, {}); }
-    this.ores = new THREE.InstancedMesh(og.build(), new THREE.MeshStandardMaterial({ color: 0x4fd1b0, roughness: 0.3, metalness: 0.2, emissive: 0x0c4a3c, flatShading: true }), Math.max(1, no));
+    this.ores = new THREE.InstancedMesh(og.build(), new THREE.MeshStandardMaterial({ color: 0x4fd1b0, roughness: 0.3, metalness: 0.2, emissive: 0x0c4a3c, flatShading: true }), no + 10);
+    const rg = new Builder(); for (let k = 0; k < 7; k++) { const a = k * 0.9; rg.add(cone(0.07, 1.5 + (k % 3) * 0.4, 4), mat(Math.cos(a) * 0.4, 0.7, Math.sin(a) * 0.4, 1, 1, 1, 0.12 * (k % 3 - 1), a, 0.1), 0xffffff, {}); }
+    this.reeds = new THREE.InstancedMesh(rg.build(), new THREE.MeshStandardMaterial({ color: 0x8cc05a, roughness: 0.8, flatShading: true }), 20); this.reeds.count = 0; this.reeds.frustumCulled = false; this.reeds.castShadow = true; scene.add(this.reeds);
     const d = new THREE.Object3D(); let bi = 0, oi = 0;
     eco.nodes.forEach((n, k) => {
       if (n.kind === 'bus') { d.position.set(n.x, heightAt(n.x, n.z), n.z); d.scale.setScalar(1.15); d.rotation.set(0, k, 0); d.updateMatrix(); this.berries.setMatrixAt(bi, d.matrix); this.berryIdx.set(k, bi++); }
       else if (n.kind === 'ore') { d.position.set(n.x, heightAt(n.x, n.z) + 0.1, n.z); d.scale.setScalar(Math.max(0.8, n.reach * 0.3)); d.rotation.set(0, k * 2, 0); d.updateMatrix(); this.ores.setMatrixAt(oi, d.matrix); this.oreIdx.set(k, oi++); }
     });
-    this.berries.count = bi; this.ores.count = oi; for (const m of [this.berries, this.ores]) { m.frustumCulled = false; m.castShadow = true; m.instanceMatrix.needsUpdate = true; scene.add(m); }
+    this.oreN = oi; this.berries.count = bi; this.ores.count = oi; for (const m of [this.berries, this.ores]) { m.frustumCulled = false; m.castShadow = true; m.instanceMatrix.needsUpdate = true; scene.add(m); }
     this.outline = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3)), new THREE.LineBasicMaterial({ color: 0xf0d27a, depthTest: false, transparent: true }));
     this.outline.renderOrder = 9; this.outline.frustumCulled = false; this.outline.visible = false; scene.add(this.outline);
-    this.bindUI();
+    this.bindUI(); this.bindSkifte();
   }
 
   private geoFor(kind: number, k = 0) {
@@ -66,6 +69,8 @@ export class EcoView {
     // sluttömda fyndigheter
     for (const e of eco.events.splice(0)) {
       if (e.kind === 'msg') this.toast(e.text!);
+      else if (e.kind === 'node') this.addNode(e.node!);
+      else if (e.kind === 'shift') this.shiftEvent(e);
       else if (e.kind === 'depleted') { const n = eco.nodes[e.node!]; this.nodeGone(e.node!, n); }
       else if (e.kind === 'built') { const b = eco.buildings[e.bld!]; if (b.team === 0 && b.id >= this.nStatic) this.toast(BNAME[b.kind] + ' klar'); }
     }
@@ -84,6 +89,45 @@ export class EcoView {
     if (n.kind === 'bus') { this.hideProp('bus', n.idx); const i = this.berryIdx.get(k); if (i !== undefined) { this.berries.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); this.berries.instanceMatrix.needsUpdate = true; } }
     else if (n.kind === 'ore') { const i = this.oreIdx.get(k); if (i !== undefined) { this.ores.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); this.ores.instanceMatrix.needsUpdate = true; } }
     else if (n.kind !== 'field') this.hideProp(n.kind, n.idx);
+  }
+  private addNode(k: number) {
+    const n = this.v.sim.eco.nodes[k]; const d = new THREE.Object3D(); d.position.set(n.x, (n.kind === 'ore' ? heightAt(n.x, n.z) + 0.1 : heightAt(n.x, n.z) + 0.05), n.z); d.rotation.set(0, k * 2, 0);
+    if (n.kind === 'ore') { d.scale.setScalar(1.1); d.updateMatrix(); this.ores.setMatrixAt(this.oreN, d.matrix); this.oreIdx.set(k, this.oreN++); this.ores.count = this.oreN; this.ores.instanceMatrix.needsUpdate = true; }
+    else if (n.kind === 'reed') { d.scale.setScalar(1.2); d.updateMatrix(); const i = this.reeds.count++; this.reeds.setMatrixAt(i, d.matrix); this.reedIdx.set(k, i); this.reeds.instanceMatrix.needsUpdate = true; }
+  }
+  private shiftEvent(e: { text?: string; node?: number; bld?: number; unit?: number }) {
+    const sk = this.v.sim.skifte; const nm = VARIANT[e.node ?? 0];
+    if (e.text === 'warn') this.toast(`Skifte ${(e.bld ?? 0) + 1} nalkas: ${nm}`);
+    else if (e.text === 'done') { this.toast(`Skiftet kom: ${nm}. Kartan har ändrats`); }
+    else if (e.text === 'follow' && e.unit === 0) this.toast('Du har lärt dig Skiftet');
+    void sk;
+  }
+  private skHud() {
+    const sim = this.v.sim, sk = sim.skifte, eco = sim.eco; const btn = $('skbtn'), ban = $('skban'), pop = $('skpop');
+    const cost = sk.cost(0); const fmt = (c: number[]) => ['Mat', 'Virke', 'Malm'].map((n, i) => c[i] ? `${c[i]} ${n}` : '').filter(Boolean).join(' + ');
+    const lead = sk.level[0] === sk.stage && !sk.pending && sk.stage < 2; const fol = sk.level[0] < sk.stage && sk.follow[0] < 0;
+    if (sk.pending) { const sec = Math.max(0, Math.ceil((sk.pending.at - sim.tick) / 20)); ban.style.display = 'block'; ban.innerHTML = `<b>Skiftet kommer: ${VARIANT[sk.pending.variant]}</b> om ${sec} s<br><small>${sk.pending.variant ? 'Havet drar sig tillbaka. Strandnära byggnader står kvar, ny malm visar sig.' : 'Havet stiger. Byggnader nära stranden rasar, ny vass växer på vattnet.'}</small>`; }
+    else if (sk.follow[0] >= 0) { ban.style.display = 'block'; ban.textContent = `Du lär dig Skiftet: ${Math.max(0, Math.ceil((sk.follow[0] - sim.tick) / 20))} s`; }
+    else ban.style.display = 'none';
+    if (ban.style.display === 'block') pop.style.display = 'none';
+    btn.style.display = sk.level[0] >= 2 || (!lead && !fol && sk.follow[0] < 0 && !sk.pending) || sim.winner >= 0 ? 'none' : 'inline-block';
+    if (lead) { btn.textContent = `Skifte ${sk.stage + 1}`; btn.title = cost ? fmt(cost) : ''; btn.classList.add('go'); }
+    else if (fol) { const left = Math.max(0, Math.ceil((1800 - (sim.tick - sk.lastDone)) / 20)); btn.textContent = left > 0 ? `Eftersken: halv kostnad ${left} s` : 'Lär Skiftet'; btn.title = cost ? fmt(cost) : ''; btn.classList.toggle('go', left > 0); }
+    else btn.style.display = 'none';
+    if (!lead && !fol) pop.style.display = 'none';
+    void eco;
+  }
+  private bindSkifte() {
+    const sim = this.v.sim, pop = $('skpop');
+    $('skbtn').addEventListener('click', () => {
+      const sk = sim.skifte;
+      if (sk.level[0] < sk.stage) { sim.command({ type: 'shift', ids: [], kind: 0, team: 0 }); return; }
+      const c = sk.cost(0)!; const ok = [0, 1, 2].every(k => sim.eco.res[k] >= c[k]);
+      const one = (v: number, t: string, d: string) => `<button data-v="${v}" class="${ok ? '' : 'no'}"><b>${t}</b>${d}<br><small>${['Mat', 'Virke', 'Malm'].map((n, i) => c[i] ? c[i] + ' ' + n : '').filter(Boolean).join(' + ')}</small></button>`;
+      pop.innerHTML = one(0, 'Vått', 'Havet stiger. Låga byggnader rasar, bärbuskar och malm i lågland försvinner. Ny vass ger Mat. Nya vägar stängs.') + one(1, 'Torrt', 'Havet sjunker. Nya passager öppnas, ny malm i den torra botten, en del bärbuskar vissnar.');
+      pop.style.display = pop.style.display === 'flex' ? 'none' : 'flex';
+      pop.querySelectorAll('button').forEach(b => (b as HTMLElement).onclick = () => { if (!ok) { this.toast('För lite resurser'); return; } sim.command({ type: 'shift', ids: [], kind: parseInt((b as HTMLElement).dataset.v!, 10), team: 0 }); pop.style.display = 'none'; });
+    });
   }
   toast(t: string) { const el = $('toast'); el.textContent = t; el.style.opacity = '1'; this.toastT = 2.6; }
 
@@ -149,7 +193,7 @@ export class EcoView {
     if (this.placing) { tip.style.display = 'none'; return; }
     const k = this.nodeAt(px, py, 24);
     if (k < 0) { tip.style.display = 'none'; this.v.canvas.style.cursor = ''; return; }
-    const n = this.v.sim.eco.nodes[k]; const nm = n.kind === 'bus' ? 'Bärbuske' : n.kind === 'ore' ? 'Malmåder' : n.kind === 'field' ? 'Åker' : 'Träd';
+    const n = this.v.sim.eco.nodes[k]; const nm = n.kind === 'reed' ? 'Vass' : n.kind === 'bus' ? 'Bärbuske' : n.kind === 'ore' ? 'Malmåder' : n.kind === 'field' ? 'Åker' : 'Träd';
     tip.style.display = 'block'; tip.style.left = px + 14 + 'px'; tip.style.top = py + 14 + 'px';
     tip.textContent = n.kind === 'field' ? nm : `${nm} · ${n.amt} ${RES[Math.min(2, n.type)]} kvar`;
     this.v.canvas.style.cursor = [...this.v.selected].some(i => this.v.sim.type[i] === 0) ? 'pointer' : '';
@@ -185,7 +229,7 @@ export class EcoView {
     const idle = eco.idleWorkers(0).length, pop = eco.pop(0, false), cap = eco.popCap(0);
     const rb = `<span class="r r0">${RES[0]} <b>${eco.res[0]}</b></span><span class="r r1">${RES[1]} <b>${eco.res[1]}</b></span><span class="r r2">${RES[2]} <b>${eco.res[2]}</b></span><span class="r rp ${pop >= cap ? 'full' : ''}">Folk <b>${pop}/${cap}</b></span>`;
     if (rb !== this._rb) { $('resvals').innerHTML = rb; this._rb = rb; }
-    const idl = $('idle'); idl.textContent = `Lediga: ${idle}`; idl.classList.toggle('on', idle > 0);
+    this.skHud(); const idl = $('idle'); idl.textContent = `Lediga: ${idle}`; idl.classList.toggle('on', idle > 0);
     if (this.v.selected.size && this.selBld >= 0) this.selBld = -1;
     const b = this.selBld >= 0 ? eco.buildings[this.selBld] : null;
     const hasW = [...this.v.selected].some(i => sim.type[i] === 0);

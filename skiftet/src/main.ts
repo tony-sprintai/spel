@@ -5,7 +5,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { buildTerrain, buildHeightTexture, shared } from './terrain';
-import { buildWater } from './water';
+import { Ai, makeCfg } from './sim';
+import { buildWater, waterUniforms } from './water';
 import { Atmosphere } from './sky';
 import { buildProps, buildAO, treePositions } from './props';
 import { buildAll, buildingUniforms, ship } from './buildings';
@@ -13,11 +14,15 @@ import { buildingMaterial } from './buildings';
 import { Crowd, Agent } from './units';
 import { buildFx, fxUniforms, Gulls } from './fx';
 import { RtsCamera } from './camera';
+import { reseed } from './world';
+import { resetScatter } from './scatter';
 import { heightAt, place, slopeAt, blocked, inPond, PLAY } from './world';
 import { theme } from './theme';
 import { SimView } from './view';
 
 const qs = new URLSearchParams(location.search);
+const seedWanted = parseInt(qs.get('seed') ?? '', 10) || 7;
+export const mapSeed = reseed(seedWanted); resetScatter(); (window as any).__seed = mapSeed;
 type Q = 'low' | 'med' | 'high';
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
@@ -143,11 +148,13 @@ function finishBench() {
 // --- slinga
 let autoLock = false; const clock = new THREE.Clock(); let acc = 0, nFr = 0, autoT = 0, autoCnt = 0, autoDt = 0, hintT = 0;
 const Z = new THREE.Vector3();
+let seaV = 0;
 function frame() {
   const dtRaw = clock.getDelta(); const dt = Math.min(dtRaw, 0.1);
   shared.time.value += dt;
   if (playDay) setHour(hour + dt * 0.35);
   fxUniforms.uNight.value = atmo.glow; buildingUniforms.uNight.value = atmo.glow;
+  seaV += (view.sim.skifte.sea - seaV) * ((window as any).__seaSnap ? 1 : Math.min(1, dt * 0.35)); water.position.y = seaV; waterUniforms.uSea.value = seaV;
   rc.update(dt, shared.time.value);
   crowd.update(dt);
   view.update(dt, rc.dist);
@@ -181,15 +188,20 @@ if (qp === 'low' || qp === 'med' || qp === 'high') { auto = false; setQuality(qp
 setHour(startHour);
 resize();
 rc.introOn = qs.get('intro') !== '0';
-if (qs.get('start')) view.start(parseInt(qs.get('ai') ?? '1', 10));
-document.querySelectorAll('#menu [data-lv]').forEach(b => (b as HTMLElement).onclick = () => view.start(parseInt((b as HTMLElement).dataset.lv!, 10)));
+if (qs.get('start')) view.start(parseInt(qs.get('ai') ?? '1', 10), parseInt(qs.get('p') ?? '0', 10));
+document.querySelectorAll('#menu [data-lv]').forEach(b => (b as HTMLElement).onclick = () => view.start(parseInt((b as HTMLElement).dataset.lv!, 10), parseInt(($('persona') as HTMLSelectElement).value, 10)));
+$('newmap').onclick = () => { const sd = Math.floor(Math.random() * 90000) + 10; location.href = location.pathname + '?seed=' + sd; };
+$('seedtxt').textContent = 'Karta ' + mapSeed;
+const savebtn = $('savebtn'); savebtn.onclick = () => { view.save(); view.ecoV.toast('Partiet sparat'); };
+$('loadbtn').onclick = () => { if (SimView.hasSave()) location.href = location.pathname + '?seed=' + mapSeed + '&load=1'; };
+if (qs.get('load')) view.load();
 if (SimView.hasSave()) { const b = $('contbtn'); b.style.display = 'inline-block'; b.onclick = () => view.load(); }
 $('tipx').onclick = () => { (view as any).tipOff = true; $('tip2').style.display = 'none'; };
-$('again').onclick = () => { location.href = location.pathname + '?start=1&ai=' + view.level; };
+$('again').onclick = () => { location.href = location.pathname + '?start=1&ai=' + view.level + '&p=' + view.persona + '&seed=' + mapSeed; };
 if (qs.get('stress')) { stressPos = view.stress(parseInt(qs.get('stress')!, 10)); }
 if (qs.get('cam')) { const [x, z, d, y] = qs.get('cam')!.split(',').map(Number); rc.target.set(x, 2.5, z); (rc as any).tT.set(x, 2.5, z); rc.dist = (rc as any).tDist = d; if (y !== undefined) rc.yaw = (rc as any).tYaw = y; rc.introOn = false; }
 setTimeout(() => { $('loading').style.opacity = '0'; setTimeout(() => $('loading').remove(), 900); }, 400);
 (window as any).__ready = true; (window as any).__buildMs = performance.now() - t0; (window as any).__setHour = setHour; (window as any).__runBench = runBench; (window as any).__setQ = (q: Q) => { auto = false; setQuality(q); };
-(window as any).__crowd = crowd; (window as any).__cam = (x: number, z: number, d: number, y: number) => { rc.target.set(x, 2.5, z); (rc as any).tT.set(x, 2.5, z); rc.dist = (rc as any).tDist = d; rc.yaw = (rc as any).tYaw = y; rc.introOn = false; }; (window as any).__stressPos = () => stressPos; (window as any).__stress = (n: number) => { if (!stressPos) stressPos = view.stress(n); return stressPos; }; (window as any).__view = view;
+(window as any).__crowd = crowd; (window as any).__cam = (x: number, z: number, d: number, y: number) => { rc.target.set(x, 2.5, z); (rc as any).tT.set(x, 2.5, z); rc.dist = (rc as any).tDist = d; rc.yaw = (rc as any).tYaw = y; rc.introOn = false; }; (window as any).__stressPos = () => stressPos; (window as any).__stress = (n: number) => { if (!stressPos) stressPos = view.stress(n); return stressPos; }; (window as any).__view = view; (window as any).__bot = (lv: number, p: number) => { view.sim.ais.push(new Ai(view.sim, 0, makeCfg(lv, p))); };
 frame();
 void Z; void PLAY; void theme;

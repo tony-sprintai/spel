@@ -6,7 +6,7 @@ import { BHP } from './combat';
 
 /** Ekonomilagret: resurser, fyndigheter, byggnader, arbetarnas jobb och träningskö. Rent heltal i tillstånd, deterministiskt. */
 export const RES = ['Mat', 'Virke', 'Malm'] as const;
-export type NodeKind = 'cyp' | 'oli' | 'pin' | 'bus' | 'ore' | 'field';
+export type NodeKind = 'cyp' | 'oli' | 'pin' | 'bus' | 'ore' | 'field' | 'reed';
 export interface RNode { x: number; z: number; type: 0 | 1 | 2 | 3; kind: NodeKind; idx: number; amt: number; alive: boolean; reach: number; bld: number }
 export const NT_MAT = 0, NT_WOOD = 1, NT_ORE = 2, NT_FIELD = 3;
 const GT = [14, 16, 18, 20];            // ticks per bärd enhet; råtakt 85, 75, 67 och 60 per minut, nettot efter gång blir nära 50 per minut
@@ -28,7 +28,7 @@ export interface Bld {
   id: number; kind: number; team: number; x: number; z: number; c: number; s: number; hw: number; hd: number; cz: number;
   prog: number; total: number; done: boolean; dead?: boolean; queue: number[]; timer: number; rx: number; rz: number; rnode: number; hp: number;
 }
-export interface Ev { kind: 'msg' | 'depleted' | 'built' | 'trained' | 'shot' | 'died' | 'destroyed'; text?: string; node?: number; bld?: number; unit?: number }
+export interface Ev { kind: 'msg' | 'depleted' | 'built' | 'trained' | 'shot' | 'died' | 'destroyed' | 'shift' | 'node'; text?: string; node?: number; bld?: number; unit?: number }
 
 export class Eco {
   nodes: RNode[] = []; buildings: Bld[] = []; res = new Int32Array(6); events: Ev[] = [];
@@ -141,6 +141,7 @@ export class Eco {
     const b = this.buildings[bi]; if (!b || !b.done || b.dead) return;
     if (!(TRAINS[b.kind] ?? []).includes(ut)) return;
     if (b.queue.length >= 5) { this.msg('Kön är full', b.team); return; }
+    if (ut === 3 && this.sim.skifte.level[b.team] < 1) { this.msg('Löpare kräver Skifte I', b.team); return; }
     const lack = this.canAfford(b.team, UCOST[ut]); if (lack >= 0) { this.msg('För lite ' + RES[lack], b.team); return; }
     if (this.pop(b.team) >= this.popCap(b.team)) { this.msg('Bygg fler hus', b.team); return; }
     this.pay(b.team, UCOST[ut], 1); b.queue.push(ut); if (b.queue.length === 1) b.timer = UTIME[ut];

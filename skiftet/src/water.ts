@@ -12,7 +12,7 @@ export const waterUniforms = {
   uSunCol: { value: new THREE.Color(0xfff0d0) },
   uFogCol: { value: new THREE.Color(0xbfd8e8) }, uFogDen: { value: 0.0042 },
   uHeight: { value: null as THREE.Texture | null }, uWorld: { value: WORLD },
-  uLight: { value: 1.0 },
+  uLight: { value: 1.0 }, uSea: { value: 0.0 },
 };
 
 export function buildWater(heightTex: THREE.Texture) {
@@ -26,14 +26,14 @@ export function buildWater(heightTex: THREE.Texture) {
     fragmentShader: /* glsl */`
       precision highp float;
       varying vec3 vWP;
-      uniform float uTime, uWorld, uFogDen, uLight; uniform vec3 uSun, uShallow, uDeep, uFoam, uSkyH, uSkyZ, uSunCol, uFogCol;
+      uniform float uSea, uTime, uWorld, uFogDen, uLight; uniform vec3 uSun, uShallow, uDeep, uFoam, uSkyH, uSkyZ, uSunCol, uFogCol;
       uniform sampler2D uHeight;
       ${GLSL_NOISE}
       vec2 wave(vec2 p, vec2 dir, float freq, float spd, float t){ float ph = dot(p,dir)*freq + t*spd; return dir*cos(ph)*freq; }
       void main(){
         vec2 uv = vWP.xz/uWorld + 0.5;
         float h = texture2D(uHeight, uv).r;
-        float depth = -h;
+        float depth = uSea - h;
         if (uv.x<0.0||uv.x>1.0||uv.y<0.0||uv.y>1.0) depth = 6.0;
         float t = uTime;
         vec2 p = vWP.xz;
