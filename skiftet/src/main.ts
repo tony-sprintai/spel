@@ -176,17 +176,21 @@ $('stress').onclick = () => { if (!stressPos) { stressPos = stress(400); rc.intr
 // --- mätning
 const frames: number[] = []; let benching = 0; let benchStart = 0;
 function runBench() {
-  frames.length = 0; benching = 1; benchStart = performance.now(); const r = $('res'); r.style.display = 'block'; r.textContent = 'Mäter i 10 sekunder. Rör inte kameran.';
+  frames.length = 0; benching = 1; benchStart = performance.now(); showCard('Mäter i 10 sekunder. Rör inte kameran eller musen.', false);
 }
-$('bench').onclick = runBench;
+function showCard(t: string, buttons = true) { $('card').style.display = 'block'; $('cardtxt').textContent = t; $('cardcopy').textContent = 'Kopiera'; $('cardcopy').style.display = buttons ? 'inline-block' : 'none'; $('cardclose').style.display = buttons ? 'inline-block' : 'none'; const r = $('res'); r.style.display = 'block'; r.textContent = t; }
+$('bench').onclick = runBench; $('benchbtn').onclick = runBench;
+$('cardclose').onclick = () => { $('card').style.display = 'none'; };
+$('cardcopy').onclick = () => { navigator.clipboard?.writeText($('cardtxt').textContent ?? '').then(() => { $('cardcopy').textContent = 'Kopierad'; }).catch(() => {}); };
+addEventListener('keydown', e => { if (e.code === 'KeyM' && !benching) runBench(); });
 function finishBench() {
   benching = 0; const s = [...frames].sort((a, b) => a - b); const p = (q: number) => s[Math.min(s.length - 1, Math.floor(s.length * q))];
   const avg = frames.reduce((a, b) => a + b, 0) / frames.length;
   const gl = renderer.getContext(); const ext = gl.getExtension('WEBGL_debug_renderer_info');
   const gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'okänd';
   const txt = `Skiftet M0 mätning\nGPU: ${gpu}\nKvalitet: ${auto ? 'auto (' + qual + ')' : qual}\nUpplösning: ${renderer.domElement.width}x${renderer.domElement.height}\nEnheter: ${crowd.count}\nBildrutor: ${frames.length}\nSnitt: ${avg.toFixed(1)} ms (${(1000 / avg).toFixed(0)} fps)\np50: ${p(0.5).toFixed(1)} ms  p95: ${p(0.95).toFixed(1)} ms  värsta: ${s[s.length - 1].toFixed(1)} ms`;
-  $('res').textContent = txt; (window as any).__benchResult = { gpu, avg, p50: p(0.5), p95: p(0.95), worst: s[s.length - 1], frames: frames.length, quality: qual, units: crowd.count, w: renderer.domElement.width, h: renderer.domElement.height };
-  try { navigator.clipboard?.writeText(txt); } catch { /* */ }
+  showCard(txt); (window as any).__benchResult = { gpu, avg, p50: p(0.5), p95: p(0.95), worst: s[s.length - 1], frames: frames.length, quality: qual, units: crowd.count, w: renderer.domElement.width, h: renderer.domElement.height };
+  navigator.clipboard?.writeText(txt).catch(() => {});
 }
 
 // --- slinga
