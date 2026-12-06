@@ -207,7 +207,7 @@ export type Mode = 'idle' | 'walk' | 'work' | 'fight';
 export interface Agent {
   type: UnitType; team: 'A' | 'B'; x: number; z: number; yaw: number; mode: Mode; speed: number; seed: number;
   route: { x: number; z: number; wait?: number; mode?: Mode; face?: number }[]; ri: number; timer: number; loop: boolean;
-  slot: number; scale: number;
+  slot: number; scale: number; vis?: number; sink?: number; dying?: boolean;
   targetYaw?: number; jitter?: number;
 }
 const teamRGB = { A: new THREE.Color(theme.teamA), B: new THREE.Color(theme.teamB) };
@@ -244,7 +244,7 @@ export class Crowd {
       if (a.targetYaw !== undefined) { let df = a.targetYaw - a.yaw; df = Math.atan2(Math.sin(df), Math.cos(df)); a.yaw += df * Math.min(1, dt * 9); }
       const um = this.meshes[a.type];
       const y = heightAt(a.x, a.z);
-      this.d.position.set(a.x, y, a.z); this.d.rotation.set(0, a.yaw, 0); this.d.scale.setScalar(a.scale * this.lod); this.d.updateMatrix();
+      this.d.position.set(a.x, y - (a.sink ?? 0), a.z); this.d.rotation.set(0, a.yaw, 0); this.d.scale.setScalar(a.scale * this.lod * (a.vis ?? 1) + 1e-4); this.d.updateMatrix();
       um.mesh.setMatrixAt(a.slot, this.d.matrix);
       const walkRate = a.mode === 'walk' ? Math.max(0.6, a.speed / 1.4) : 1;
       um.anim.setXYZW(a.slot, a.seed, MODE_ID[a.mode], walkRate, um.anim.getW(a.slot));

@@ -14,12 +14,12 @@ const HOT: Record<string, number> = { KeyH: BK.house, KeyL: BK.store, KeyG: BK.f
 export class EcoView {
   meshes: (THREE.Object3D | null)[] = []; nStatic: number; selBld = -1; placing = 0; shiftKeep = false;
   private ghost: THREE.Mesh | null = null; private ghostGeo: Record<number, THREE.BufferGeometry> = {}; private ghostPos = { x: 0, z: 0, ok: false };
-  private matA = buildingMaterial('A'); private ray = new THREE.Raycaster(); private houseN = 3;
+  private matA = buildingMaterial('A'); private matB = buildingMaterial('B'); private ray = new THREE.Raycaster(); private houseN = 3;
   private berries: THREE.InstancedMesh; private ores: THREE.InstancedMesh; private berryIdx = new Map<number, number>(); private oreIdx = new Map<number, number>();
   private sig = ''; private sigT = 0; private lastNodeTip = -1; private toastT = 0; private mouse = { x: 0, y: 0 };
-  private statics: THREE.Object3D[]; private outline: THREE.LineLoop;
+  private collapse = new Map<number, number>(); private statics: THREE.Object3D[]; private outline: THREE.LineLoop;
   constructor(private v: SimView, private scene: THREE.Scene, staticByName: Record<string, THREE.Object3D>, private hideProp: (k: string, i: number) => void) {
-    const eco = v.sim.eco; this.nStatic = eco.buildings.length;
+    const eco = v.sim.eco; this.nStatic = FOOT.length + 2;
     this.statics = FOOT.map(f => staticByName[f.id]); this.meshes = this.statics.slice();
     // bär på buskarna och malmkristaller på de stora stenarna
     const bg = new Builder(); for (let k = 0; k < 6; k++) { const a = k * 1.05; bg.add(ico(0.1, 1), mat(Math.cos(a) * 0.36, 0.55 + (k % 2) * 0.22, Math.sin(a) * 0.36), 0xffffff, {}); }
@@ -51,12 +51,17 @@ export class EcoView {
       if (b.id < this.nStatic) continue;
       let m = this.meshes[b.id];
       if (!m) {
-        const g = this.geoFor(b.kind, this.houseN++ % 5 + (b.id % 5)); const mesh = new THREE.Mesh(g, this.matA); mesh.castShadow = true; mesh.receiveShadow = true;
+        const g = this.geoFor(b.kind, this.houseN++ % 5 + (b.id % 5)); const mesh = new THREE.Mesh(g, b.team ? this.matB : this.matA); mesh.castShadow = true; mesh.receiveShadow = true;
         mesh.position.set(b.x, this.groundH(b.x, b.z, b.hw, b.hd) - (b.kind === BK.field ? 0.02 : 0.1), b.z); if (b.kind === BK.field) mesh.scale.set(0.62, 1, 0.62);
         this.scene.add(mesh); this.meshes[b.id] = m = mesh;
       }
-      const f = b.done ? 1 : 0.12 + 0.88 * b.prog / b.total;
+      if (b.dead) continue; const f = b.done ? 1 : 0.12 + 0.88 * b.prog / b.total;
       if (b.kind !== BK.field) m.scale.y = f; else m.scale.y = 0.2 + 0.8 * f;
+    }
+    for (const b of eco.buildings) {
+      const m = this.meshes[b.id]; if (!m) continue;
+      if (b.dead) { const t = (this.collapse.get(b.id) ?? 0) + dt; this.collapse.set(b.id, t); m.scale.y = Math.max(0.01, 1 - t * 1.3); m.visible = t < 0.9; }
+      else if (b.team !== 0) m.visible = this.v.sim.fog.at(0, b.x, b.z) > 0;
     }
     // sluttömda fyndigheter
     for (const e of eco.events.splice(0)) {

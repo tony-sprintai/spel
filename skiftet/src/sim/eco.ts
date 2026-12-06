@@ -2,6 +2,7 @@ import type { Sim } from './sim';
 import { FX } from './sim';
 import { genScatter } from '../scatter';
 import { PLACES, FOOT } from '../world';
+import { BHP } from './combat';
 
 /** Ekonomilagret: resurser, fyndigheter, byggnader, arbetarnas jobb och träningskö. Rent heltal i tillstånd, deterministiskt. */
 export const RES = ['Mat', 'Virke', 'Malm'] as const;
@@ -25,9 +26,9 @@ const PROG = [0, 10, 17, 23, 28, 32, 36, 40];
 
 export interface Bld {
   id: number; kind: number; team: number; x: number; z: number; c: number; s: number; hw: number; hd: number; cz: number;
-  prog: number; total: number; done: boolean; queue: number[]; timer: number; rx: number; rz: number; rnode: number; hp: number;
+  prog: number; total: number; done: boolean; dead?: boolean; queue: number[]; timer: number; rx: number; rz: number; rnode: number; hp: number;
 }
-export interface Ev { kind: 'msg' | 'depleted' | 'built' | 'trained'; text?: string; node?: number; bld?: number; unit?: number }
+export interface Ev { kind: 'msg' | 'depleted' | 'built' | 'trained' | 'shot' | 'died' | 'destroyed'; text?: string; node?: number; bld?: number; unit?: number }
 
 export class Eco {
   nodes: RNode[] = []; buildings: Bld[] = []; res = new Int32Array(6); events: Ev[] = [];
@@ -49,20 +50,20 @@ export class Eco {
     for (const f of FOOT) {
       const p = pid(f.id); const kind = f.id === 'hearth' ? 0 : f.id.startsWith('house') ? 1 : f.id === 'store' ? 2 : f.id === 'barracks' ? 4 : 5;
       const hw = f.r ?? f.hw, hd = f.r ?? f.hd;
-      this.buildings.push({ id: this.buildings.length, kind, team: 0, x: p.x, z: p.z, c: cos(p.rot), s: sin(p.rot), hw, hd, cz: f.cz, prog: 1, total: 1, done: true, queue: [], timer: 0, rx: p.x, rz: p.z + 8, rnode: -1, hp: 1 });
+      this.buildings.push({ id: this.buildings.length, kind, team: 0, x: p.x, z: p.z, c: cos(p.rot), s: sin(p.rot), hw, hd, cz: f.cz, prog: 1, total: 1, done: true, queue: [], timer: 0, rx: p.x, rz: p.z + 8, rnode: -1, hp: BHP[kind] });
     }
     for (const id of ['field1', 'field2']) { const p = pid(id); this.addField(p.x, p.z, true); }
     for (let t = 0; t < 2; t++) { this.res[t * 3] = 250; this.res[t * 3 + 1] = 250; this.res[t * 3 + 2] = 60; }
   }
   private addField(x: number, z: number, done: boolean, team = 0) {
     const [hw, hd] = BSIZE[BK.field];
-    const b: Bld = { id: this.buildings.length, kind: BK.field, team, x, z, c: 1, s: 0, hw, hd, cz: 0, prog: done ? 1 : 0, total: BTIME[BK.field] * 10, done, queue: [], timer: 0, rx: x, rz: z, rnode: -1, hp: 1 };
+    const b: Bld = { id: this.buildings.length, kind: BK.field, team, x, z, c: 1, s: 0, hw, hd, cz: 0, prog: done ? 1 : 0, total: BTIME[BK.field] * 10, done, queue: [], timer: 0, rx: x, rz: z, rnode: -1, hp: BHP[BK.field] };
     this.buildings.push(b);
     this.nodes.push({ x, z, type: NT_FIELD, kind: 'field', idx: b.id, amt: 1 << 28, alive: done, reach: 2.2, bld: b.id });
     return b;
   }
-  popCap(team: number) { let c = POP_BASE; for (const b of this.buildings) if (b.team === team && b.done && b.kind === BK.house) c += POP_HOUSE; return Math.min(POP_MAX, c); }
-  pop(team: number, withQueue = true) { let n = 0; const s = this.sim; for (let i = 0; i < s.count; i++) if (s.team[i] === team) n++; if (withQueue) for (const b of this.buildings) if (b.team === team) n += b.queue.length; return n; }
+  popCap(team: number) { let c = POP_BASE; for (const b of this.buildings) if (b.team === team && b.done && !b.dead && b.kind === BK.house) c += POP_HOUSE; return Math.min(POP_MAX, c); }
+  pop(team: number, withQueue = true) { let n = 0; const s = this.sim; for (let i = 0; i < s.count; i++) if (s.team[i] === team && s.combat.alive[i]) n++; if (withQueue) for (const b of this.buildings) if (b.team === team && !b.dead) n += b.queue.length; return n; }
   nodeOfField(bi: number) { return this.nodes.findIndex(n => n.bld === bi); }
 
   // --- geometri
@@ -79,10 +80,10 @@ export class Eco {
   }
   canPlace(kind: number, x: number, z: number, team: number): string | null {
     const [hw, hd] = BSIZE[kind]; const s = this.sim, g = s.grid;
-    for (const b of this.buildings) { if (b.kind === BK.field && kind !== BK.field) continue; const ex = Math.abs(x - b.x) - (hw + b.hw), ez = Math.abs(z - b.z) - (hd + b.hd); if (b.c === 1 && ex < 0.2 && ez < 0.2) return 'Något står i vägen'; if (b.c !== 1 && Math.hypot(x - b.x, z - b.z) < b.hw + b.hd + Math.max(hw, hd) * 0.5) return 'Något står i vägen'; }
+    for (const b of this.buildings) { if (b.dead) continue; if (b.kind === BK.field && kind !== BK.field) continue; const ex = Math.abs(x - b.x) - (hw + b.hw), ez = Math.abs(z - b.z) - (hd + b.hd); if (b.c === 1 && ex < 0.2 && ez < 0.2) return 'Något står i vägen'; if (b.c !== 1 && Math.hypot(x - b.x, z - b.z) < b.hw + b.hd + Math.max(hw, hd) * 0.5) return 'Något står i vägen'; }
     const i0 = Math.floor(x - hw - 0.2 - g.ox), i1 = Math.floor(x + hw + 0.2 - g.ox), j0 = Math.floor(z - hd - 0.2 - g.oz), j1 = Math.floor(z + hd + 0.2 - g.oz);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { if (i < 0 || j < 0 || i >= g.n || j >= g.n || g.blocked[j * g.n + i]) return 'Marken går inte att bygga på'; }
-    for (let i = 0; i < s.count; i++) { const ux = s.x[i] / FX, uz = s.z[i] / FX; if (Math.abs(ux - x) < hw + 0.5 && Math.abs(uz - z) < hd + 0.5) return 'Något står i vägen'; }
+    for (let i = 0; i < s.count; i++) { if (!s.combat.alive[i]) continue; const ux = s.x[i] / FX, uz = s.z[i] / FX; if (Math.abs(ux - x) < hw + 0.5 && Math.abs(uz - z) < hd + 0.5) return 'Något står i vägen'; }
     void team; return null;
   }
   private stamp(b: Bld) {
@@ -115,15 +116,15 @@ export class Eco {
     this.pay(team, BCOST[kind], 1);
     let b: Bld;
     if (kind === BK.field) b = this.addField(x, z, false, team);
-    else { const [hw, hd] = BSIZE[kind]; b = { id: this.buildings.length, kind, team, x, z, c: 1, s: 0, hw, hd, cz: 0, prog: 0, total: BTIME[kind] * 10, done: false, queue: [], timer: 0, rx: x, rz: z + hd + 2, rnode: -1, hp: 1 }; this.buildings.push(b); this.stamp(b); }
+    else { const [hw, hd] = BSIZE[kind]; b = { id: this.buildings.length, kind, team, x, z, c: 1, s: 0, hw, hd, cz: 0, prog: 0, total: BTIME[kind] * 10, done: false, queue: [], timer: 0, rx: x, rz: z + hd + 2, rnode: -1, hp: BHP[kind] }; this.buildings.push(b); this.stamp(b); }
     this.assist(ws, b.id);
   }
   assist(ids: number[], bi: number) {
-    const b = this.buildings[bi]; if (!b || b.done) return;
+    const b = this.buildings[bi]; if (!b || b.done || b.dead) return;
     for (const i of this.workers(ids)) { this.job[i] = 4; this.jnode[i] = bi; this.jtry[i] = 0; const p = this.edgePoint(b, this.sim.x[i] / FX, this.sim.z[i] / FX); this.orderTo(i, p.x, p.z); }
   }
   train(bi: number, ut: number) {
-    const b = this.buildings[bi]; if (!b || !b.done) return;
+    const b = this.buildings[bi]; if (!b || !b.done || b.dead) return;
     if (!(TRAINS[b.kind] ?? []).includes(ut)) return;
     if (b.queue.length >= 5) { this.msg('Kön är full', b.team); return; }
     const lack = this.canAfford(b.team, UCOST[ut]); if (lack >= 0) { this.msg('För lite ' + RES[lack], b.team); return; }
@@ -144,12 +145,13 @@ export class Eco {
   }
   private dropoffFor(team: number, x: number, z: number): number {
     let best = -1, bd = 1e18;
-    for (const b of this.buildings) { if (b.team !== team || !b.done || (b.kind !== BK.hearth && b.kind !== BK.store)) continue; const d = this.distToBld(b, x, z); if (d < bd) { bd = d; best = b.id; } }
+    for (const b of this.buildings) { if (b.dead || b.team !== team || !b.done || (b.kind !== BK.hearth && b.kind !== BK.store)) continue; const d = this.distToBld(b, x, z); if (d < bd) { bd = d; best = b.id; } }
     return best;
   }
   step() {
     const s = this.sim; const cnt = new Int32Array(this.buildings.length);
     for (let i = 0; i < s.count; i++) {
+      if (!s.combat.alive[i]) continue;
       const j = this.job[i]; if (!j) continue;
       const ux = s.x[i] / FX, uz = s.z[i] / FX;
       if (j === 1) {
@@ -169,7 +171,7 @@ export class Eco {
         }
       } else if (j === 3) {
         const b = this.buildings[this.jbld[i]];
-        if (!b) { this.toDrop(i); continue; }
+        if (!b || b.dead) { this.toDrop(i); continue; }
         if (s.ord[i] === 0) {
           if (this.distToBld(b, ux, uz) <= 1.9) {
             const rk = this.ctype[i] === NT_FIELD ? 0 : this.ctype[i]; this.res[s.team[i] * 3 + rk] += this.carry[i]; this.carry[i] = 0;
@@ -178,14 +180,15 @@ export class Eco {
           } else if (this.jtry[i]++ < 8) { const p = this.edgePoint(b, ux, uz); this.orderTo(i, p.x, p.z); } else this.clear(i);
         }
       } else if (j === 4) {
-        const b = this.buildings[this.jnode[i]]; if (!b || b.done) { this.finishBuilder(i, b); continue; }
+        const b = this.buildings[this.jnode[i]]; if (!b || b.done || b.dead) { this.finishBuilder(i, b); continue; }
         if (s.ord[i] === 0) { if (this.distToBld(b, ux, uz) <= 1.9) this.job[i] = 5; else if (this.jtry[i]++ < 8) { const p = this.edgePoint(b, ux, uz); this.orderTo(i, p.x, p.z); } else this.clear(i); }
       } else if (j === 5) {
-        const b = this.buildings[this.jnode[i]]; if (!b || b.done) { this.finishBuilder(i, b); continue; }
+        const b = this.buildings[this.jnode[i]]; if (!b || b.done || b.dead) { this.finishBuilder(i, b); continue; }
         cnt[b.id]++;
       }
     }
     for (const b of this.buildings) {
+      if (b.dead) continue;
       if (!b.done && cnt[b.id]) {
         b.prog += PROG[Math.min(cnt[b.id], 7)];
         if (b.prog >= b.total) { b.done = true; b.prog = b.total; if (b.kind === BK.field) { const k = this.nodeOfField(b.id); if (k >= 0) this.nodes[k].alive = true; } this.events.push({ kind: 'built', bld: b.id }); }
@@ -209,14 +212,32 @@ export class Eco {
     this.job[i] = 0;
     if (b && b.kind === BK.field && b.done) { const k = this.nodeOfField(b.id); if (k >= 0) this.gather([i], k); }
   }
+  /** Förstör en byggnad: frigör rutorna och stoppar produktion. */
+  destroy(bi: number) {
+    const b = this.buildings[bi]; if (!b || b.dead) return; b.dead = true; b.queue.length = 0; b.hp = 0;
+    const g = this.sim.grid;
+    if (b.kind !== BK.field) {
+      const r = Math.max(b.hw, b.hd) + 1.2; const i0 = Math.floor(b.x - r - g.ox), i1 = Math.floor(b.x + r - g.ox), j0 = Math.floor(b.z - r - g.oz), j1 = Math.floor(b.z + r - g.oz);
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { if (i < 0 || j < 0 || i >= g.n || j >= g.n) continue; const cx = g.ox + i + 0.5, cz = g.oz + j + 0.5; if (this.distToBld(b, cx, cz) < 0.35) g.blocked[j * g.n + i] = 0; }
+      this.sim.invalidateFlows();
+    } else { const k = this.nodeOfField(bi); if (k >= 0) this.nodes[k].alive = false; }
+    this.events.push({ kind: 'destroyed', bld: bi });
+  }
+  /** Sätter ut en färdig byggnad direkt (utposter, AI-baser). */
+  placeBuilding(kind: number, team: number, x: number, z: number): Bld | null {
+    if (this.canPlace(kind, x, z, team)) return null;
+    const [hw, hd] = BSIZE[kind]; const b: Bld = { id: this.buildings.length, kind, team, x, z, c: 1, s: 0, hw, hd, cz: 0, prog: 1, total: 1, done: true, queue: [], timer: 0, rx: x, rz: z + hd + 2, rnode: -1, hp: BHP[kind] };
+    this.buildings.push(b); if (kind !== BK.field) this.stamp(b); return b;
+  }
   private spawnAt(b: Bld, ut: number): number {
     const s = this.sim; const p = this.edgePoint(b, b.x + b.s * 20 + 0, b.z + b.c * 20);   // framsidan
     const c = s.cellOf(p.x, p.z); const cell = s.freeCell(c.i, c.j); const g = s.grid;
     return s.spawn(ut as 0, b.team, g.ox + (cell % g.n) + 0.5, g.oz + ((cell / g.n) | 0) + 0.5);
   }
-  idleWorkers(team: number): number[] { const r: number[] = []; const s = this.sim; for (let i = 0; i < s.count; i++) if (s.team[i] === team && s.type[i] === 0 && this.job[i] === 0 && s.ord[i] === 0) r.push(i); return r; }
+  idleWorkers(team: number): number[] { const r: number[] = []; const s = this.sim; for (let i = 0; i < s.count; i++) if (s.team[i] === team && s.combat.alive[i] && s.type[i] === 0 && this.job[i] === 0 && s.ord[i] === 0) r.push(i); return r; }
   hash(mix: (v: number) => void) {
     for (let k = 0; k < 6; k++) mix(this.res[k]);
+    for (const b of this.buildings) mix(b.hp);
     for (const n of this.nodes) { mix(n.amt); mix(n.alive ? 1 : 0); }
     for (const b of this.buildings) { mix(b.prog); mix(b.done ? 1 : 0); mix(b.queue.length); mix(b.timer); }
     for (let i = 0; i < this.sim.count; i++) { mix(this.job[i]); mix(this.carry[i]); mix(this.jnode[i]); }

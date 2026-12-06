@@ -5,6 +5,7 @@ import { RtsCamera } from './camera';
 import { heightAt, place, inPond, PLAY } from './world';
 import { theme } from './theme';
 import { EcoView } from './ecoview';
+import { FogView, CombatView } from './combatview';
 import { BK } from './sim/eco';
 
 const NAMES = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding'];
@@ -13,8 +14,8 @@ const $ = (id: string) => document.getElementById(id)!;
 
 /** Kopplar den deterministiska simen till bilden: interpolering, markering, kommandon, minikarta. */
 export class SimView {
-  sim: Sim; crowd: Crowd; ecoV: EcoView; selected = new Set<number>(); groups: number[][] = []; agents: any[] = [];
-  private acc = 0; private lastGroupKey = ''; private lastGroupT = 0;
+  sim: Sim; crowd: Crowd; ecoV: EcoView; fogV: FogView; cv: CombatView; selected = new Set<number>(); groups: number[][] = []; agents: any[] = [];
+  acc = 0; private lastGroupKey = ''; private lastGroupT = 0;
   private discs: THREE.InstancedMesh; private rings: THREE.InstancedMesh; private marker: THREE.Mesh; private markerT = 9;
   private box = $('selbox'); private down: { x: number; y: number; shift: boolean } | null = null; private boxing = false;
   private mini = $('mini') as HTMLCanvasElement; private miniBase: HTMLCanvasElement; private miniDrag = false;
@@ -38,6 +39,7 @@ export class SimView {
     this.discs.userData.col = teamCol;
     this.spawnArmies();
     this.ecoV = new EcoView(this, scene, staticB, hideProp);
+    this.fogV = new FogView(this, scene, rc.cam); this.cv = new CombatView(this, scene);
     this.miniBase = this.buildMiniBase();
     this.bind();
   }
@@ -67,7 +69,16 @@ export class SimView {
     let tk = -1, td = 1e9; eco.nodes.forEach((n, k) => { if (n.type === 1) { const d = Math.hypot(n.x - px, n.z - pz); if (d < td) { td = d; tk = k; } } });
     if (tk >= 0) this.sim.command({ type: 'gather', ids: ws.slice(4, 6), node: tk });
     // en motståndargrupp på äng i öster, bara stående så man ser skillnaden i lagfärg
-    const ex = 18, ez = 20;
+    // fiendens utpost: en nåbar plats långt från byn
+    const g = this.sim.grid, n = g.n; const seen = new Uint8Array(n * n); const hc = this.sim.cellOf(px, pz); const q = [hc.j * n + hc.i]; seen[q[0]] = 1;
+    for (let h = 0; h < q.length; h++) { const k = q[h], ci = k % n, cj = (k / n) | 0; for (let d = 0; d < 4; d++) { const a2 = ci + [1, -1, 0, 0][d], b2 = cj + [0, 0, 1, -1][d]; if (a2 < 0 || b2 < 0 || a2 >= n || b2 >= n) continue; const kk = b2 * n + a2; if (seen[kk] || g.blocked[kk]) continue; seen[kk] = 1; q.push(kk); } }
+    let ob: any = null; let bestD = 0, bx = 0, bz = 0;
+    for (let z = -66; z <= 66; z += 3) for (let x = -66; x <= 66; x += 3) {
+      const d = Math.hypot(x - px, z - pz); if (d < 30 || d > 70) continue; const c = this.sim.cellOf(x, z); if (!seen[c.j * n + c.i]) continue;
+      if (this.sim.eco.canPlace(4, x, z, 1)) continue; if (d > bestD) { bestD = d; bx = x; bz = z; }
+    }
+    if (bestD > 0) { ob = this.sim.eco.placeBuilding(4, 1, bx, bz); for (let r = 0; r < 20 && ob; r += 2.5) if (this.sim.eco.placeBuilding(1, 1, ob.x + 10 + r, ob.z + 2)) break; }
+    const ex = ob ? ob.x - 2 : 18, ez = ob ? ob.z + 8 : 20;
     for (let i = 0; i < 12; i++) { const [x, z] = this.freeNear(ex + (i % 4) * 1.6, ez + Math.floor(i / 4) * 1.6); this.addUnit((i % 3 === 0 ? 2 : 1) as UType, 1, x, z); }
   }
   /** Fyller på n slumpade enheter (bara för stresstest, deterministiskt frö). */
@@ -86,6 +97,10 @@ export class SimView {
     return { cx, cz };
   }
 
+  posOf(i: number) { const s = this.sim; if (i < 0 || i >= s.count) return null; return new THREE.Vector3(s.wx(i), heightAt(s.wx(i), s.wz(i)), s.wz(i)); }
+  bldPos(bi: number) { const b = this.sim.eco.buildings[bi]; return b ? new THREE.Vector3(b.x, heightAt(b.x, b.z) + 1.5, b.z) : null; }
+  visible(i: number) { return this.sim.combat.alive[i] === 1 && (this.sim.team[i] === 0 || this.sim.fog.at(0, this.sim.wx(i), this.sim.wz(i)) === 2); }
+
   // --- uppdatering
   update(dt: number, camDist: number) {
     this.acc += Math.min(dt, 0.25);
@@ -94,16 +109,27 @@ export class SimView {
     if (n === 6) this.acc = 0;
     const al = this.acc / step; const s = this.sim;
     this.crowd.lod = THREE.MathUtils.clamp(camDist / 42, 1, 1.7);
+    const ev = this.sim.eco.events;
+    for (const e of ev) {
+      if (e.kind === 'shot' && e.text === 'r') { const f = this.posOf(e.unit!), t = e.node !== undefined ? this.posOf(e.node) : this.bldPos(e.bld!); if (f && t) this.cv.shot(f.setY(f.y + 1.1), t.setY(t.y + 0.9)); }
+      if (e.kind === 'died') { const a = this.agents[e.unit!]; if (a) a.dying = true; this.selected.delete(e.unit!); this.selDirty = true; }
+    }
     for (let i = 0; i < s.count; i++) {
       const a = this.agents[i]; if (!a) continue;
+      const alive = s.combat.alive[i] === 1;
       const x = (s.px[i] + (s.x[i] - s.px[i]) * al) / FX, z = (s.pz[i] + (s.z[i] - s.pz[i]) * al) / FX;
+      const seen = s.team[i] === 0 || s.fog.at(0, x, z) === 2;
+      const target = alive && seen ? 1 : 0; a.vis = a.vis ?? 1; a.vis += (target - a.vis) * Math.min(1, dt * (alive ? 10 : 2.5)); a.sink = alive ? 0 : (1 - a.vis) * 0.5;
       const dx = s.x[i] - s.px[i], dz = s.z[i] - s.pz[i];
       const mv = dx * dx + dz * dz > 4;
-      a.x = x; a.z = z; const jb = this.sim.eco.job[i]; a.mode = mv ? 'walk' : (jb === 2 || jb === 5 ? 'work' : 'idle'); a.speed = Math.max(0.8, Math.hypot(dx, dz) / FX * TICK_HZ);
-      if (mv) a.targetYaw = Math.atan2(dx, dz);
+      const fighting = alive && !mv && (s.combat.tgt[i] >= 0 || s.combat.tgtB[i] >= 0);
+      a.x = x; a.z = z; const jb = this.sim.eco.job[i]; a.mode = !alive ? 'idle' : mv ? 'walk' : fighting ? 'fight' : (jb === 2 || jb === 5 ? 'work' : 'idle'); a.speed = Math.max(0.8, Math.hypot(dx, dz) / FX * TICK_HZ);
+      if (mv) a.targetYaw = Math.atan2(dx, dz); else if (fighting) a.targetYaw = s.combat.face[i] / 1000;
     }
     this.crowd.update(dt);
     this.ecoV.update(dt);
+    ev.length = 0;
+    this.fogV.update(); this.cv.update(dt, this.crowd.lod);
     this.updateMarkers(dt);
     this.drawMini();
     if (this.selDirty) { this.ecoV.refresh(true); this.selDirty = false; }
@@ -112,6 +138,7 @@ export class SimView {
     const s = this.sim; let nd = 0, nr = 0; const col = this.discs.userData.col as THREE.Color[];
     const al = this.acc * TICK_HZ;
     for (let i = 0; i < s.count; i++) {
+      if (!this.visible(i)) continue;
       const x = (s.px[i] + (s.x[i] - s.px[i]) * al) / FX, z = (s.pz[i] + (s.z[i] - s.pz[i]) * al) / FX;
       const y = heightAt(x, z) + 0.06; const big = i === 0 && false ? 1 : (s.type[i] === 4 ? 1.35 : 1) * this.crowd.lod;
       this.d.position.set(x, y, z); this.d.scale.setScalar(big); this.d.rotation.set(0, 0, 0); this.d.updateMatrix();
@@ -133,7 +160,7 @@ export class SimView {
   }
   pick(px: number, py: number): number {
     let best = -1, bd = 1e9; const o = { x: 0, y: 0 }; const rad = 16 * Math.max(0.8, 40 / this.rc.dist * 0.8 + 0.2);
-    for (let i = 0; i < this.sim.count; i++) { if (!this.screenOf(i, o)) continue; const d = Math.hypot(o.x - px, o.y - py - 4); if (d < rad && d < bd) { bd = d; best = i; } }
+    for (let i = 0; i < this.sim.count; i++) { if (!this.visible(i) || !this.screenOf(i, o)) continue; const d = Math.hypot(o.x - px, o.y - py - 4); if (d < rad && d < bd) { bd = d; best = i; } }
     return best;
   }
   setSelection(ids: number[], add = false) {
@@ -143,12 +170,19 @@ export class SimView {
   }
   private boxSelect(x0: number, y0: number, x1: number, y1: number, add: boolean) {
     const lx = Math.min(x0, x1), hx = Math.max(x0, x1), ly = Math.min(y0, y1), hy = Math.max(y0, y1); const o = { x: 0, y: 0 }; const ids: number[] = [];
-    for (let i = 0; i < this.sim.count; i++) { if (this.sim.team[i] !== 0) continue; if (!this.screenOf(i, o)) continue; if (o.x >= lx && o.x <= hx && o.y >= ly && o.y <= hy) ids.push(i); }
+    for (let i = 0; i < this.sim.count; i++) { if (this.sim.team[i] !== 0 || !this.visible(i)) continue; if (!this.screenOf(i, o)) continue; if (o.x >= lx && o.x <= hx && o.y >= ly && o.y <= hy) ids.push(i); }
     this.setSelection(ids, add);
   }
   command(px: number, py: number) {
     if (!this.selected.size && this.ecoV.selBld < 0) return;
     const g = this.rc.groundAt(new THREE.Vector2((px / innerWidth) * 2 - 1, -(py / innerHeight) * 2 + 1)); if (!g) return;
+    const soldiers = [...this.selected].filter(i => this.sim.type[i] !== 0 && this.sim.combat.alive[i]);
+    if (soldiers.length) {
+      const id = this.pick(px, py);
+      if (id >= 0 && this.sim.team[id] !== 0) { this.sim.command({ type: 'attack', ids: soldiers, target: id }); this.flash(this.sim.wx(id), this.sim.wz(id)); return; }
+      const bi = this.ecoV.buildingAt(px, py); const bb = bi >= 0 ? this.sim.eco.buildings[bi] : null;
+      if (bb && bb.team !== 0 && !bb.dead && this.sim.fog.at(0, bb.x, bb.z) > 0) { this.sim.command({ type: 'attack', ids: soldiers, tbld: bi }); this.flash(bb.x, bb.z); return; }
+    }
     if (this.ecoV.context(px, py, g.x, g.z)) return;
     this.moveTo(g.x, g.z);
   }
@@ -182,7 +216,7 @@ export class SimView {
           const id = this.pick(e.clientX, e.clientY); const now = performance.now();
           if (id >= 0 && this.sim.team[id] === 0 && now - this.lastTap.t < 380 && this.lastTap.id >= 0 && this.sim.type[this.lastTap.id] === this.sim.type[id]) {
             const ids: number[] = []; const o = { x: 0, y: 0 };
-            for (let i = 0; i < this.sim.count; i++) if (this.sim.team[i] === 0 && this.sim.type[i] === this.sim.type[id] && this.screenOf(i, o) && o.x > 0 && o.y > 0 && o.x < innerWidth && o.y < innerHeight) ids.push(i);
+            for (let i = 0; i < this.sim.count; i++) if (this.sim.team[i] === 0 && this.visible(i) && this.sim.type[i] === this.sim.type[id] && this.screenOf(i, o) && o.x > 0 && o.y > 0 && o.x < innerWidth && o.y < innerHeight) ids.push(i);
             this.setSelection(ids, d.shift);
           } else if (id >= 0) { if (d.shift && this.selected.has(id)) { this.selected.delete(id); this.selDirty = true; } else this.setSelection([id], d.shift); }
           else { const bi = d.shift ? -1 : this.ecoV.buildingAt(e.clientX, e.clientY); if (bi >= 0 && this.sim.eco.buildings[bi].team === 0) { this.setSelection([]); this.ecoV.selectBld(bi); } else if (!d.shift) this.setSelection([]); }
@@ -241,11 +275,19 @@ export class SimView {
     g.fillStyle = '#3a2a1a'; for (const id of ['hearth', 'house1', 'house2', 'house3', 'house4', 'house5', 'store', 'barracks', 'tower']) { const p = place(id); const r = id === 'hearth' ? 3.4 : 2.2; g.fillRect((p.x / R / 2 + 0.5) * S - r, (p.z / R / 2 + 0.5) * S - r, r * 2, r * 2); }
     return c;
   }
+  private miniFog?: HTMLCanvasElement; private miniFogVer = -1;
+  private drawMiniFog(g: CanvasRenderingContext2D, S: number, R: number) {
+    const f = this.sim.fog; if (!this.miniFog) { this.miniFog = document.createElement('canvas'); this.miniFog.width = this.miniFog.height = f.n; }
+    if (f.version !== this.miniFogVer) { this.miniFogVer = f.version; const c = this.miniFog.getContext('2d')!; const im = c.createImageData(f.n, f.n); const st = f.state[0]; for (let k = 0; k < st.length; k++) { im.data[k * 4] = 4; im.data[k * 4 + 1] = 6; im.data[k * 4 + 2] = 10; im.data[k * 4 + 3] = st[k] === 0 ? 235 : st[k] === 1 ? 110 : 0; } c.putImageData(im, 0, 0); }
+    // dimmans rutnät täcker -80..80, minikartan -R..R
+    const k = S / (2 * R); g.imageSmoothingEnabled = true; g.drawImage(this.miniFog, (f.n ? (-80 + R) * k : 0), (-80 + R) * k, f.n * k, f.n * k);
+  }
   private drawMini() {
     const g = this.mini.getContext('2d')!; const S = this.mini.width; const R = PLAY * 1.15; g.clearRect(0, 0, S, S); g.drawImage(this.miniBase, 0, 0, S, S);
     const u = (v: number) => (v / R / 2 + 0.5) * S; const s = this.sim;
-    for (let i = 0; i < s.count; i++) { g.fillStyle = s.team[i] ? '#e0452d' : '#3fa6e0'; const big = s.type[i] === 4 ? 3.4 : 2.6; g.fillRect(u(s.wx(i)) - big / 2, u(s.wz(i)) - big / 2, big, big); if (this.selected.has(i)) { g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(u(s.wx(i)) - 2.4, u(s.wz(i)) - 2.4, 4.8, 4.8); } }
+    for (let i = 0; i < s.count; i++) { if (!this.visible(i)) continue; g.fillStyle = s.team[i] ? '#e0452d' : '#3fa6e0'; const big = s.type[i] === 4 ? 3.4 : 2.6; g.fillRect(u(s.wx(i)) - big / 2, u(s.wz(i)) - big / 2, big, big); if (this.selected.has(i)) { g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(u(s.wx(i)) - 2.4, u(s.wz(i)) - 2.4, 4.8, 4.8); } }
     for (const b of this.sim.eco.buildings) { if (b.kind === BK.field && b.id < 11) continue; g.fillStyle = b.team ? '#a0301f' : b.kind === BK.field ? '#c9ad4c' : '#3a2a1a'; if (!b.done) g.globalAlpha = 0.5; g.fillRect(u(b.x - b.hw * 0.7), u(b.z - b.hd * 0.7), Math.max(2, u(b.x + b.hw * 0.7) - u(b.x - b.hw * 0.7)), Math.max(2, u(b.z + b.hd * 0.7) - u(b.z + -b.hd * 0.7))); g.globalAlpha = 1; }
+    this.drawMiniFog(g, S, R);
     // kamerans synfält
     g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); const pts: [number, number][] = [[-1, 1], [1, 1], [1, -1], [-1, -1]];
     pts.forEach(([mx, my], k) => { const p = this.rc.groundAt(new THREE.Vector2(mx, my)); if (!p) return; const px = u(p.x), pz = u(p.z); if (k === 0) g.moveTo(px, pz); else g.lineTo(px, pz); });
