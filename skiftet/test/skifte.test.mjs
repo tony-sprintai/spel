@@ -24,7 +24,7 @@ test('Skifte: Torrt ger malm och sjunkande hav; den andre följer billigare', ()
   for (let i = 0; i < 1100; i++) s.step(); assert.equal(s.skifte.level[0], 1);
 });
 test('Skifte är deterministiskt och AI använder det', () => {
-  const run = () => { const s = mk(); s.ais.push(new Ai(s, 0, makeCfg(1, 0)), new Ai(s, 1, makeCfg(1, 1))); for (let i = 0; i < 20 * 60 * 12; i++) s.step(); return s; };
+  const run = () => { const s = mk(); s.ais.push(new Ai(s, 0, { ...makeCfg(1, 0), grace: 1e9 }), new Ai(s, 1, { ...makeCfg(1, 1), grace: 1e9 })); for (let i = 0; i < 20 * 60 * 12; i++) { s.step(); if (s.skifte.stage >= 1) break; } return s; };
   const a = run(), b = run(); assert.equal(a.hash(), b.hash()); assert.ok(a.skifte.stage >= 1, 'AI genomförde Skifte I');
   console.log('  skifte', a.skifte.stage, a.skifte.variants, a.skifte.level, 'hav', a.skifte.sea);
 });

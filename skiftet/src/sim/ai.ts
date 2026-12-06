@@ -21,6 +21,7 @@ export function makeCfg(level: number, persona: number): AiCfg {
 export class Ai {
   private thr: number; private waving = false; private launched = 0;
   constructor(private sim: Sim, public team: number, public cfg: AiCfg, v = 0) { this.thr = cfg.wave0 + (v % 4) - 1; if (v) this.cfg = { ...cfg, workers: cfg.workers + (v % 3) * 2 - 2, grace: cfg.grace + ((v * 7) % 5 - 2) * 400 }; }
+  private phase = 0; private stageT = 0;
   private persona() { return this.cfg.name.includes('Bonden') ? 1 : 0; }
   /** Skiften: leder när kartan ändras första gången efter 4,5 min och andra efter 9 min; följer annars efter ledaren. */
   private saving = false; private saveStart = -1; private saveCool = 0; private oreLack = false;
@@ -35,7 +36,7 @@ export class Ai {
     const e = s.eco, afford = [0, 1, 2].every(k => e.res[t * 3 + k] >= c[k] + 40);
     if (sk.level[t] < sk.stage) { if (afford) this.cmd({ type: 'shift', ids: [], kind: 0 }); else this.save(c); return; }
     const when = 20 * 60 * [4.5, 9, 14, 19][sk.stage] * (s.folk[t] === 3 ? 0.8 : 1); if (s.tick < when) return; if (!afford) { this.save(c); return; } this.saveStart = -1;
-    this.cmd({ type: 'shift', ids: [], kind: s.folk[t] === 3 && sk.stage % 2 === 0 ? 2 : sk.stage === 0 ? 1 : 1 - (sk.variants[sk.stage - 1] ?? 0) % 2 });
+    this.cmd({ type: 'shift', ids: [], kind: s.folk[t] === 3 && sk.stage === 2 ? 2 : sk.stage === 0 ? 1 : 1 - (sk.variants[sk.stage - 1] ?? 0) % 2 });
   }
   private cmd(c: Parameters<Sim['command']>[0]) { this.sim.command({ ...c, ai: true, team: this.team }); }
   private spot(kind: number, hx: number, hz: number): { x: number; z: number } | null {
@@ -96,11 +97,11 @@ export class Ai {
       if (folk === 0 && e.buildings.filter(b => b.team === t && b.kind === BK.tower && !b.dead).length < Math.min(3, Math.floor(s.tick / (20 * 60 * 3))) && res(1) >= 100 && res(2) >= 60) { const p = this.spot(BK.tower, hx, hz), b = builder(); if (p && b !== undefined) this.cmd({ type: 'build', ids: [b], kind: BK.tower, x: p.x, z: p.z }); }
       if (folk === 2 && !e.buildings.some(b => b.team === t && b.kind === BK.market && !b.dead) && res(1) >= 140 && ws.length >= 10) { const p = this.spot(BK.market, hx, hz), b = builder(); if (p && b !== undefined) this.cmd({ type: 'build', ids: [b], kind: BK.market, x: p.x, z: p.z }); }
     }
-    if (folk === 2 && s.tick % (cfg.period * 10) === (t * 3) % (cfg.period * 10) && e.buildings.some(b => b.team === t && b.kind === BK.market && b.done && !b.dead)) {
+    if (folk === 2 && s.tick % 400 === (t * 60) % 400 && e.buildings.some(b => b.team === t && b.kind === BK.market && b.done && !b.dead)) {
       let hi = 0, lo = 0; for (let k = 1; k < 3; k++) { if (res(k) > res(hi)) hi = k; if (res(k) < res(lo)) lo = k; }
-      if (res(hi) >= 380 && res(lo) < 130 && hi !== lo) this.cmd({ type: 'trade', ids: [], kind: hi * 3 + lo });
+      if (res(hi) >= 450 && res(lo) < 130 && hi !== lo) this.cmd({ type: 'trade', ids: [], kind: hi * 3 + lo });
       const mk = e.buildings.find(b => b.team === t && b.kind === BK.market && b.done && !b.dead);
-      if (mk && mk.queue.length < 2 && sol.length >= this.thr - 8 && afford(UCOST[7]) && e.pop(t) < e.popCap(t) && s.tick >= cfg.grace - 20 * 60) this.cmd({ type: 'train', ids: [], bld: mk.id, utype: 7 });
+      if (mk && mk.queue.length < 2 && types[7] < 6 && sol.length >= this.thr - 8 && afford(UCOST[7]) && e.pop(t) < e.popCap(t) && s.tick >= cfg.grace - 20 * 60) this.cmd({ type: 'train', ids: [], bld: mk.id, utype: 7 });
     }
     // --- armé
     for (const b of bars) {
@@ -116,12 +117,19 @@ export class Ai {
     const free = sol.filter(i => s.combat.tgt[i] < 0 && s.combat.tgtB[i] < 0 && s.ord[i] !== 2);
     if (threat >= 0) { const ids = free.filter(i => !s.combat.amove[i] || s.ord[i] === 0); if (ids.length) this.cmd({ type: 'move', ids, x: s.x[threat] / FX, z: s.z[threat] / FX, amove: true }); return; }
     const known = s.tick > 20 * 60 * 3.5 || foes.some(b => s.fog.at(t, b.x, b.z) > 0);
-    if (!this.waving && sol.length >= Math.max(5, this.thr - Math.max(0, Math.floor((s.tick - cfg.grace) / (20 * 60 * 2))) * 2) && s.tick >= cfg.grace && known && foes.length) { this.waving = true; this.launched = sol.length; this.thr += cfg.waveGrow; }
+    if (!this.waving && sol.length >= Math.max(5, this.thr - Math.max(0, Math.floor((s.tick - cfg.grace) / (20 * 60 * 2))) * 2) && s.tick >= cfg.grace && known && foes.length) { this.waving = true; this.phase = 0; this.stageT = s.tick; this.launched = sol.length; this.thr += cfg.waveGrow; }
     if (this.waving) {
       if (sol.length < Math.max(3, this.launched * (0.3)) || !foes.length) { this.waving = false; if (home) this.cmd({ type: 'move', ids: sol, x: hx + 4, z: hz + 4 }); return; }
       let cx = 0, cz = 0; for (const i of sol) { cx += s.x[i] / FX; cz += s.z[i] / FX; } cx /= sol.length; cz /= sol.length;
       let best = foes[0], bd = 1e18;
       if (s.villages.on) { const tv = s.villages.list.filter(v => v.owner >= 0 && v.owner !== t && v.trust >= 30).sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz))[0]; if (tv && s.tick % 2400 < 1500) { const ids2 = free.filter(i => s.ord[i] === 0 || !s.combat.amove[i]); if (ids2.length) this.cmd({ type: 'move', ids: ids2, x: tv.x, z: tv.z, amove: true }); return; } } for (const b of foes) { const raid = false && (b.kind === BK.field || b.kind === BK.store || b.kind === BK.house) ? 900 : 0; const d = (b.x - cx) ** 2 + (b.z - cz) ** 2 - (b.kind === BK.hearth && !raid ? 400 : 0) - raid; if (d < bd) { bd = d; best = b; } }
+      // samla styrkan på ett uppställningsställe 24 bort från målet innan anfallet, så att den kommer fram samtidigt
+      if (this.phase === 0 && home) {
+        const dx = hx - best.x, dz = hz - best.z, dl = Math.hypot(dx, dz) || 1, px = best.x + dx / dl * 24, pz = best.z + dz / dl * 24;
+        let near = 0; for (const i of sol) if (Math.hypot(s.x[i] / FX - px, s.z[i] / FX - pz) < 11) near++;
+        if (near >= sol.length * 0.8 || s.tick - this.stageT > 20 * 50) this.phase = 1;
+        else { const ids0 = sol.filter(i => s.combat.tgt[i] < 0 && s.combat.tgtB[i] < 0 && Math.hypot(s.x[i] / FX - px, s.z[i] / FX - pz) > 9); if (ids0.length && (s.tick - this.stageT) % (cfg.period * 6) < cfg.period) this.cmd({ type: 'move', ids: ids0, x: px, z: pz, amove: true }); return; }
+      }
       const ids = free.filter(i => s.ord[i] === 0 || !s.combat.amove[i]); if (ids.length) this.cmd({ type: 'move', ids, x: best.x, z: best.z, amove: true });
     }
   }
