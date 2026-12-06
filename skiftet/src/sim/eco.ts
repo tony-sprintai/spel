@@ -1,7 +1,7 @@
 import type { Sim } from './sim';
 import { FX } from './sim';
 import { genScatter } from '../scatter';
-import { PLACES, FOOT } from '../world';
+import { PLACES, FOOT, ENEMY_SITE } from '../world';
 import { BHP } from './combat';
 
 /** Ekonomilagret: resurser, fyndigheter, byggnader, arbetarnas jobb och träningskö. Rent heltal i tillstånd, deterministiskt. */
@@ -39,11 +39,16 @@ export class Eco {
   /** Startläge: byn, fyndigheter och startresurser för lag 0 och 1. */
   setupWorld(cos: (a: number) => number, sin: (a: number) => number) {
     const sc = genScatter();
-    const hub = { x: 4, z: 0 }; const d2 = (a: { x: number; z: number }) => (a.x - hub.x) ** 2 + (a.z - hub.z) ** 2;
+    const hub = { x: 4, z: 0 }; const E = this.findEnemySite(); this.enemy = E;
+    const dh = (a: { x: number; z: number }, h: { x: number; z: number }) => (a.x - h.x) ** 2 + (a.z - h.z) ** 2;
+    const d2 = (a: { x: number; z: number }) => E ? Math.min(dh(a, hub), dh(a, E)) : dh(a, hub);
     const addTrees = (list: { x: number; z: number }[], kind: NodeKind) => list.forEach((t, idx) => { if (d2(t) < 55 * 55) this.nodes.push({ x: t.x, z: t.z, type: NT_WOOD, kind, idx, amt: 40, alive: true, reach: 2.7, bld: -1 }); });
     addTrees(sc.cyp, 'cyp'); addTrees(sc.oli, 'oli'); addTrees(sc.pin, 'pin');
     sc.bus.forEach((t, idx) => { if (d2(t) < 38 * 38) this.nodes.push({ x: t.x, z: t.z, type: NT_MAT, kind: 'bus', idx, amt: 150, alive: true, reach: 1.7, bld: -1 }); });
-    const ores = sc.rocks.map((r, idx) => ({ r, idx })).filter(o => o.r.s > 1.2 && d2(o.r) < 70 * 70).sort((a, b) => d2(a.r) - d2(b.r) || a.idx - b.idx).slice(0, 8);
+    const bigRocks = sc.rocks.map((r, idx) => ({ r, idx })).filter(o => o.r.s > 1.2);
+    const pick = (h: { x: number; z: number }) => bigRocks.filter(o => dh(o.r, h) < 70 * 70).sort((a, b) => dh(a.r, h) - dh(b.r, h) || a.idx - b.idx).slice(0, 8);
+    const oreSet = new Map<number, { r: { x: number; z: number; s: number }; idx: number }>(); for (const o of pick(hub)) oreSet.set(o.idx, o); if (E) for (const o of pick(E)) oreSet.set(o.idx, o);
+    const ores = [...oreSet.values()].sort((a, b) => a.idx - b.idx);
     for (const o of ores) this.nodes.push({ x: o.r.x, z: o.r.z, type: NT_ORE, kind: 'ore', idx: o.idx, amt: 400, alive: true, reach: o.r.s * 0.85 + 2.2, bld: -1 });
     // byn som redan står
     const pid = (id: string) => PLACES.find(p => p.id === id)!;
@@ -53,7 +58,16 @@ export class Eco {
       this.buildings.push({ id: this.buildings.length, kind, team: 0, x: p.x, z: p.z, c: cos(p.rot), s: sin(p.rot), hw, hd, cz: f.cz, prog: 1, total: 1, done: true, queue: [], timer: 0, rx: p.x, rz: p.z + 8, rnode: -1, hp: BHP[kind] });
     }
     for (const id of ['field1', 'field2']) { const p = pid(id); this.addField(p.x, p.z, true); }
+    if (E) this.buildEnemyBase(E);
     for (let t = 0; t < 2; t++) { this.res[t * 3] = 250; this.res[t * 3 + 1] = 250; this.res[t * 3 + 2] = 60; }
+  }
+  enemy: { x: number; z: number } | null = null;
+  /** Nåbar plats långt från byn där en hel bas ryms. */
+  private findEnemySite(): { x: number; z: number } | null { return ENEMY_SITE; }
+  private buildEnemyBase(E: { x: number; z: number }) {
+    this.placeBuilding(0, 1, E.x, E.z);
+    const want = [2, 4, 1, 1, 1, 3, 3];
+    for (const kind of want) { let ok = false; for (let r = 9; r < 30 && !ok; r += 2.5) for (let a = 0; a < 6.3 && !ok; a += 0.5) ok = !!this.placeBuilding(kind, 1, Math.round((E.x + Math.cos(a) * r) * 2) / 2, Math.round((E.z + Math.sin(a) * r) * 2) / 2); }
   }
   private addField(x: number, z: number, done: boolean, team = 0) {
     const [hw, hd] = BSIZE[BK.field];
@@ -138,7 +152,7 @@ export class Eco {
   rally(bi: number, x: number, z: number, node: number) { const b = this.buildings[bi]; if (!b) return; b.rx = x; b.rz = z; b.rnode = node; }
 
   // --- tick
-  private nearestNode(type: number, x: number, z: number, maxD: number, from: number): number {
+  nearestNode(type: number, x: number, z: number, maxD: number, from: number): number {
     let best = -1, bd = maxD * maxD;
     for (let k = 0; k < this.nodes.length; k++) { const n = this.nodes[k]; if (!n.alive || n.type !== type) continue; const d = (n.x - x) ** 2 + (n.z - z) ** 2; if (d < bd || (d === bd && best >= 0 && k < best)) { if (type === NT_FIELD && this.fieldCount(k, from) >= FIELD_SLOTS) continue; bd = d; best = k; } }
     return best;
@@ -227,12 +241,21 @@ export class Eco {
   placeBuilding(kind: number, team: number, x: number, z: number): Bld | null {
     if (this.canPlace(kind, x, z, team)) return null;
     const [hw, hd] = BSIZE[kind]; const b: Bld = { id: this.buildings.length, kind, team, x, z, c: 1, s: 0, hw, hd, cz: 0, prog: 1, total: 1, done: true, queue: [], timer: 0, rx: x, rz: z + hd + 2, rnode: -1, hp: BHP[kind] };
-    this.buildings.push(b); if (kind !== BK.field) this.stamp(b); return b;
+    if (kind === BK.field) { this.buildings.push(b); this.nodes.push({ x, z, type: NT_FIELD, kind: 'field', idx: b.id, amt: 1 << 28, alive: true, reach: 2.2, bld: b.id }); return b; }
+    this.buildings.push(b); this.stamp(b); return b;
   }
   private spawnAt(b: Bld, ut: number): number {
     const s = this.sim; const p = this.edgePoint(b, b.x + b.s * 20 + 0, b.z + b.c * 20);   // framsidan
     const c = s.cellOf(p.x, p.z); const cell = s.freeCell(c.i, c.j); const g = s.grid;
     return s.spawn(ut as 0, b.team, g.ox + (cell % g.n) + 0.5, g.oz + ((cell / g.n) | 0) + 0.5);
+  }
+  /** Startjobb: två arbetare per åker, resten på närmaste träd. */
+  autoStart(team: number) {
+    const s = this.sim; const ws: number[] = []; for (let i = 0; i < s.count; i++) if (s.team[i] === team && s.type[i] === 0) ws.push(i);
+    const hub = this.buildings.find(b => b.team === team && b.kind === BK.hearth); if (!hub) return;
+    const fields = this.nodes.map((n, k) => ({ n, k })).filter(o => o.n.kind === 'field' && o.n.alive && this.buildings[o.n.bld].team === team).sort((a, b) => ((a.n.x - hub.x) ** 2 + (a.n.z - hub.z) ** 2) - ((b.n.x - hub.x) ** 2 + (b.n.z - hub.z) ** 2));
+    let w = 0; for (const f of fields.slice(0, 2)) { this.gather(ws.slice(w, w + 2), f.k); w += 2; }
+    const tk = this.nearestNode(NT_WOOD, hub.x, hub.z, 60, -1); if (tk >= 0) this.gather(ws.slice(w), tk);
   }
   idleWorkers(team: number): number[] { const r: number[] = []; const s = this.sim; for (let i = 0; i < s.count; i++) if (s.team[i] === team && s.combat.alive[i] && s.type[i] === 0 && this.job[i] === 0 && s.ord[i] === 0) r.push(i); return r; }
   hash(mix: (v: number) => void) {

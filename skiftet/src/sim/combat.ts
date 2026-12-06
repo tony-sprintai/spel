@@ -14,20 +14,21 @@ export const BHP = [1500, 250, 350, 150, 800, 600];
 const BUILD_DIV = 2;   // vanliga vapen gör hälften mot byggnader
 
 export class Combat {
-  hp: Int32Array; alive: Uint8Array; tgt: Int32Array; tgtB: Int32Array; cd: Uint8Array; face: Int32Array; auto: Uint8Array;
+  hp: Int32Array; alive: Uint8Array; tgt: Int32Array; tgtB: Int32Array; cd: Uint8Array; face: Int32Array; auto: Uint8Array; amove: Uint8Array; mvx: Int32Array; mvz: Int32Array;
   kills = [0, 0];
   constructor(private sim: Sim) {
-    const c = sim.cap; this.hp = new Int32Array(c); this.alive = new Uint8Array(c); this.tgt = new Int32Array(c).fill(-1); this.tgtB = new Int32Array(c).fill(-1); this.cd = new Uint8Array(c); this.face = new Int32Array(c); this.auto = new Uint8Array(c);
+    const c = sim.cap; this.hp = new Int32Array(c); this.alive = new Uint8Array(c); this.tgt = new Int32Array(c).fill(-1); this.tgtB = new Int32Array(c).fill(-1); this.cd = new Uint8Array(c); this.face = new Int32Array(c); this.auto = new Uint8Array(c); this.amove = new Uint8Array(c); this.mvx = new Int32Array(c); this.mvz = new Int32Array(c);
   }
   init(id: number, type: number) { this.hp[id] = HP[type]; this.alive[id] = 1; this.tgt[id] = -1; this.tgtB[id] = -1; this.cd[id] = 0; }
   drop(i: number) { this.tgt[i] = -1; this.tgtB[i] = -1; this.auto[i] = 0; }
+  amoveTo(ids: number[], x: number, z: number) { for (const i of ids) if (i >= 0 && i < this.sim.count && this.sim.type[i] !== 0) { this.amove[i] = 1; this.mvx[i] = Math.round(x * FX); this.mvz[i] = Math.round(z * FX); } }
   attack(ids: number[], unit: number, bld: number) {
     const s = this.sim;
     for (const i of ids) {
       if (i < 0 || i >= s.count || !this.alive[i] || s.type[i] === 0) continue;
       if (unit >= 0 && (unit >= s.count || !this.alive[unit] || s.team[unit] === s.team[i])) continue;
       const b = bld >= 0 ? s.eco.buildings[bld] : null; if (bld >= 0 && (!b || b.dead || b.team === s.team[i] || b.kind === BK.field)) continue;
-      s.eco.clear(i); this.tgt[i] = unit; this.tgtB[i] = unit >= 0 ? -1 : bld; this.auto[i] = 0; s.ord[i] = 2; s.stall[i] = 0;
+      s.eco.clear(i); this.amove[i] = 0; this.tgt[i] = unit; this.tgtB[i] = unit >= 0 ? -1 : bld; this.auto[i] = 0; s.ord[i] = 2; s.stall[i] = 0;
     }
   }
   kill(t: number, by: number) {
@@ -48,7 +49,7 @@ export class Combat {
       let t = this.tgt[i], tb = this.tgtB[i];
       if (t >= 0 && (!this.alive[t] || s.team[t] === s.team[i])) { t = this.tgt[i] = -1; if (s.ord[i] === 2) s.ord[i] = 0; }
       if (tb >= 0 && eco.buildings[tb].dead) { tb = this.tgtB[i] = -1; if (s.ord[i] === 2) s.ord[i] = 0; }
-      if (s.ord[i] === 1) continue;                   // marschorder: ingen strid på vägen
+      if (s.ord[i] === 1 && !this.amove[i]) continue;                   // marschorder: ingen strid på vägen
       const ux = s.x[i] / FX, uz = s.z[i] / FX;
       if (t < 0 && tb < 0) {
         if ((s.tick + i) % 5 !== 0) continue;
@@ -57,7 +58,13 @@ export class Combat {
         for (let j = 0; j < n; j++) { if (!this.alive[j] || s.team[j] === s.team[i]) continue; const dx = s.x[j] / FX - ux, dz = s.z[j] / FX - uz, d = dx * dx + dz * dz; if (d < bd) { bd = d; best = j; } }
         if (best >= 0) { this.tgt[i] = best; this.auto[i] = 1; t = best; }
         else { for (const b of eco.buildings) { if (b.dead || b.team === s.team[i] || b.kind === BK.field || !b.done) continue; if (eco.distToBld(b, ux, uz) < 6) { this.tgtB[i] = b.id; this.auto[i] = 1; tb = b.id; break; } } }
-        if (t < 0 && tb < 0) continue;
+        if (t < 0 && tb < 0) {
+          if (this.amove[i] && s.ord[i] === 0 && (s.tick + i) % 10 === 3) {
+            const mx = this.mvx[i] / FX, mz = this.mvz[i] / FX;
+            if (Math.hypot(mx - ux, mz - uz) > 3.5) s.orderMove([i], mx, mz); else this.amove[i] = 0;
+          }
+          continue;
+        }
       }
       if (t >= 0) {
         const tx = s.x[t], tz = s.z[t]; const dx = tx / FX - ux, dz = tz / FX - uz, d = Math.sqrt(dx * dx + dz * dz);
@@ -77,5 +84,5 @@ export class Combat {
       }
     }
   }
-  hash(mix: (v: number) => void) { const s = this.sim; for (let i = 0; i < s.count; i++) { mix(this.hp[i]); mix(this.alive[i]); mix(this.tgt[i]); mix(this.tgtB[i]); } }
+  hash(mix: (v: number) => void) { const s = this.sim; for (let i = 0; i < s.count; i++) { mix(this.amove[i]); mix(this.hp[i]); mix(this.alive[i]); mix(this.tgt[i]); mix(this.tgtB[i]); } }
 }

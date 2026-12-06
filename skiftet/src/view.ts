@@ -7,6 +7,7 @@ import { theme } from './theme';
 import { EcoView } from './ecoview';
 import { FogView, CombatView } from './combatview';
 import { BK } from './sim/eco';
+import { Ai, LEVELS } from './sim/ai';
 
 const NAMES = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding'];
 const TNAME: UnitType[] = ['worker', 'holder', 'slinger', 'runner', 'chief'];
@@ -15,7 +16,7 @@ const $ = (id: string) => document.getElementById(id)!;
 /** Kopplar den deterministiska simen till bilden: interpolering, markering, kommandon, minikarta. */
 export class SimView {
   sim: Sim; crowd: Crowd; ecoV: EcoView; fogV: FogView; cv: CombatView; selected = new Set<number>(); groups: number[][] = []; agents: any[] = [];
-  acc = 0; private lastGroupKey = ''; private lastGroupT = 0;
+  acc = 0; started = false; level = 1; private over = false; amoveMode = false; private lastGroupKey = ''; private lastGroupT = 0;
   private discs: THREE.InstancedMesh; private rings: THREE.InstancedMesh; private marker: THREE.Mesh; private markerT = 9;
   private box = $('selbox'); private down: { x: number; y: number; shift: boolean } | null = null; private boxing = false;
   private mini = $('mini') as HTMLCanvasElement; private miniBase: HTMLCanvasElement; private miniDrag = false;
@@ -23,7 +24,7 @@ export class SimView {
   private selDirty = true;
 
   constructor(private scene: THREE.Scene, public rc: RtsCamera, public canvas: HTMLCanvasElement, staticB: Record<string, THREE.Object3D>, hideProp: (k: string, i: number) => void) {
-    this.sim = new Sim(buildWorldGrid(), 1200); this.sim.setupVillage();
+    this.sim = new Sim(buildWorldGrid(), 1200); this.sim.setupMatch();
     this.crowd = new Crowd(scene, 500);
     const teamCol = [new THREE.Color(theme.teamA), new THREE.Color(theme.teamB)];
     // lagdisk under varje enhet, vit ring under markerade
@@ -37,7 +38,7 @@ export class SimView {
     this.marker = new THREE.Mesh(mg, new THREE.MeshBasicMaterial({ color: 0xf0d27a, transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
     this.marker.visible = false; this.marker.renderOrder = 4; scene.add(this.marker);
     this.discs.userData.col = teamCol;
-    this.spawnArmies();
+    this.syncAgents();
     this.ecoV = new EcoView(this, scene, staticB, hideProp);
     this.fogV = new FogView(this, scene, rc.cam); this.cv = new CombatView(this, scene);
     this.miniBase = this.buildMiniBase();
@@ -54,32 +55,15 @@ export class SimView {
   }
   addUnit(t: UType, team: number, x: number, z: number) {
     if (Number.isNaN(x)) return -1;
-    const id = this.sim.spawn(t, team, x, z); if (id < 0) return -1;
-    const ag = this.crowd.add({ type: TNAME[t], team: team ? 'B' : 'A', x, z, yaw: team ? Math.PI / 2 : -Math.PI / 2, mode: 'idle', speed: SPEED[t], loop: false, route: [] });
-    this.agents[id] = ag; return id;
+    const id = this.sim.spawn(t, team, x, z); if (id < 0) return -1; this.syncAgents(); return id;
   }
-  spawnArmies() {
-    const bar = place('barracks'); const px = bar.x + Math.sin(bar.rot) * 8.5, pz = bar.z + Math.cos(bar.rot) * 8.5;
-    const plan: UType[] = [0, 0, 0, 0, 0, 0, 4, 1, 1, 1, 1, 2, 2, 3];
-    plan.forEach((t, i) => { const [x, z] = this.freeNear(px - 5 + (i % 6) * 1.5, pz - 2 + Math.floor(i / 6) * 1.6); this.addUnit(t, 0, x, z); });
-    // startjobb: två på varje åker, två på närmaste träd
-    const eco = this.sim.eco; const ws: number[] = []; for (let i = 0; i < this.sim.count; i++) if (this.sim.type[i] === 0) ws.push(i);
-    const fields = eco.nodes.map((n, k) => ({ n, k })).filter(o => o.n.kind === 'field');
-    if (fields.length >= 2) { this.sim.command({ type: 'gather', ids: ws.slice(0, 2), node: fields[0].k }); this.sim.command({ type: 'gather', ids: ws.slice(2, 4), node: fields[1].k }); }
-    let tk = -1, td = 1e9; eco.nodes.forEach((n, k) => { if (n.type === 1) { const d = Math.hypot(n.x - px, n.z - pz); if (d < td) { td = d; tk = k; } } });
-    if (tk >= 0) this.sim.command({ type: 'gather', ids: ws.slice(4, 6), node: tk });
-    // en motståndargrupp på äng i öster, bara stående så man ser skillnaden i lagfärg
-    // fiendens utpost: en nåbar plats långt från byn
-    const g = this.sim.grid, n = g.n; const seen = new Uint8Array(n * n); const hc = this.sim.cellOf(px, pz); const q = [hc.j * n + hc.i]; seen[q[0]] = 1;
-    for (let h = 0; h < q.length; h++) { const k = q[h], ci = k % n, cj = (k / n) | 0; for (let d = 0; d < 4; d++) { const a2 = ci + [1, -1, 0, 0][d], b2 = cj + [0, 0, 1, -1][d]; if (a2 < 0 || b2 < 0 || a2 >= n || b2 >= n) continue; const kk = b2 * n + a2; if (seen[kk] || g.blocked[kk]) continue; seen[kk] = 1; q.push(kk); } }
-    let ob: any = null; let bestD = 0, bx = 0, bz = 0;
-    for (let z = -66; z <= 66; z += 3) for (let x = -66; x <= 66; x += 3) {
-      const d = Math.hypot(x - px, z - pz); if (d < 30 || d > 70) continue; const c = this.sim.cellOf(x, z); if (!seen[c.j * n + c.i]) continue;
-      if (this.sim.eco.canPlace(4, x, z, 1)) continue; if (d > bestD) { bestD = d; bx = x; bz = z; }
+  /** Skapar en figur för varje enhet i simen som saknar en (startenheter och nytränade). */
+  syncAgents() {
+    const s = this.sim;
+    for (let i = this.agents.length; i < s.count; i++) {
+      const t = s.type[i], team = s.team[i];
+      this.agents[i] = this.crowd.add({ type: TNAME[t], team: team ? 'B' : 'A', x: s.wx(i), z: s.wz(i), yaw: team ? Math.PI / 2 : -Math.PI / 2, mode: 'idle', speed: SPEED[t], loop: false, route: [] });
     }
-    if (bestD > 0) { ob = this.sim.eco.placeBuilding(4, 1, bx, bz); for (let r = 0; r < 20 && ob; r += 2.5) if (this.sim.eco.placeBuilding(1, 1, ob.x + 10 + r, ob.z + 2)) break; }
-    const ex = ob ? ob.x - 2 : 18, ez = ob ? ob.z + 8 : 20;
-    for (let i = 0; i < 12; i++) { const [x, z] = this.freeNear(ex + (i % 4) * 1.6, ez + Math.floor(i / 4) * 1.6); this.addUnit((i % 3 === 0 ? 2 : 1) as UType, 1, x, z); }
   }
   /** Fyller på n slumpade enheter (bara för stresstest, deterministiskt frö). */
   stress(n: number) {
@@ -101,8 +85,54 @@ export class SimView {
   bldPos(bi: number) { const b = this.sim.eco.buildings[bi]; return b ? new THREE.Vector3(b.x, heightAt(b.x, b.z) + 1.5, b.z) : null; }
   visible(i: number) { return this.sim.combat.alive[i] === 1 && (this.sim.team[i] === 0 || this.sim.fog.at(0, this.sim.wx(i), this.sim.wz(i)) === 2); }
 
+  // --- spara och ladda: simen är deterministisk, så ett sparat parti är nivå, tick och spelarens kommandon
+  private saveT = 0; private tipsT = 0; private tipOff = false; private replay: { tick: number; cmds: any[]; i: number } | null = null;
+  save() { try { localStorage.setItem('skiftet.save', JSON.stringify({ v: 1, level: this.level, tick: this.sim.tick, log: this.sim.log.filter(c => !c.ai) })); } catch { /* fullt lager */ } }
+  static hasSave() { try { return !!localStorage.getItem('skiftet.save'); } catch { return false; } }
+  load() {
+    const raw = localStorage.getItem('skiftet.save'); if (!raw) return; const d = JSON.parse(raw);
+    this.level = d.level; this.sim.ais.push(new Ai(this.sim, 1, LEVELS[d.level])); this.replay = { tick: d.tick, cmds: d.log, i: 0 };
+    this.started = true; $('menu').style.display = 'none'; this.ecoV.toast('Laddar sparat parti …');
+  }
+  private stepReplay() {
+    const r = this.replay!; const end = performance.now() + 18;
+    while (this.sim.tick < r.tick && performance.now() < end) {
+      while (r.i < r.cmds.length && r.cmds[r.i].tick === this.sim.tick) { const { tick, ...c } = r.cmds[r.i++]; void tick; this.sim.command(c); }
+      this.sim.step();
+    }
+    if (this.sim.tick >= r.tick) { this.replay = null; this.ecoV.toast('Partiet laddat'); }
+  }
+  private tips() {
+    const e = this.sim.eco, s = this.sim; const el = $('tip2'); if (this.tipOff || this.sim.winner >= 0) { el.style.display = 'none'; return; }
+    const pop = e.pop(0, false), cap = e.popCap(0); let gathering = 0, soldiers = 0; for (let i = 0; i < s.count; i++) if (s.team[i] === 0 && s.combat.alive[i]) { if (s.type[i] === 0 && e.job[i] >= 1 && e.job[i] <= 3) gathering++; else if (s.type[i] !== 0) soldiers++; }
+    const idle = e.idleWorkers(0).length; const hearth = e.buildings[0];
+    let t = '';
+    if (s.tick < 20 * 90 && !this.sim.log.some(c => c.type === 'gather' && !c.ai && c.tick > 5)) t = 'Markera arbetare (vänsterklick eller dra en ruta) och högerklicka på en bärbuske, ett träd eller en åker för att samla.';
+    else if (idle > 0 && s.tick > 20 * 20) t = `${idle} arbetare står stilla. Tryck på Lediga uppe i mitten, eller punkt, och ge dem något att göra.`;
+    else if (!s.log.some(c => c.type === 'train' && !c.ai)) t = 'Klicka på Hjärtat och träna fler arbetare, eller tryck T när Hjärtat är markerat.';
+    else if (pop + 3 >= cap) t = 'Folkgränsen närmar sig. Markera arbetare och bygg ett Hus med H.';
+    else if (!e.buildings.some(b => b.team === 0 && b.id >= 11 && b.kind === 2) && s.tick > 20 * 150) t = 'Bygg ett Lager (L) nära skogen eller åkrarna så att arbetarna går kortare.';
+    else if (soldiers < 8 && s.tick > 20 * 120) t = 'Träna soldater i Kasernen. Hållare är starka mot Löpare, Kastare mot Hållare, Löpare mot Kastare.';
+    else if (soldiers >= 10) t = 'Markera soldater och tryck C, sedan klicka, för anfallsmarsch. Datorns bas ligger långt bort. Förstör dess Hjärta och Kasern för att vinna.';
+    if (!t || hearth.dead) { el.style.display = 'none'; return; } el.style.display = 'block'; $('tip2txt').textContent = t;
+  }
+  start(level: number) {
+    try { localStorage.removeItem('skiftet.save'); } catch { /* */ }
+    this.level = level; this.started = true; this.sim.ais.push(new Ai(this.sim, 1, LEVELS[level]));
+    $('menu').style.display = 'none'; this.ecoV.toast('Lycka till! Datorn spelar som ' + LEVELS[level].name.toLowerCase());
+  }
+  private checkOver() {
+    if (this.over || this.sim.winner < 0) return; this.over = true; const w = this.sim.winner === 0; const m = Math.floor(this.sim.endTick / 1200), sc = Math.floor((this.sim.endTick % 1200) / 20);
+    $('overtitle').textContent = w ? 'Seger' : 'Nederlag'; $('overtitle').className = w ? 'win' : 'lose';
+    $('overtxt').textContent = `${w ? 'Datorns bas föll' : 'Din bas föll'} efter ${m} min ${sc} s. Du besegrade ${this.sim.combat.kills[0]} fiender och förlorade ${this.sim.combat.kills[1]}.`;
+    $('over').style.display = 'flex';
+  }
+
   // --- uppdatering
   update(dt: number, camDist: number) {
+    this.syncAgents(); if (!this.started) dt = 0;
+    if (this.replay) { this.stepReplay(); dt = 0; this.acc = 0; }
+    else if (this.started) { this.saveT += dt; this.tipsT += dt; if (this.saveT > 20) { this.saveT = 0; if (this.sim.winner < 0) this.save(); } if (this.tipsT > 1) { this.tipsT = 0; this.tips(); } }
     this.acc += Math.min(dt, 0.25);
     let n = 0; const step = 1 / TICK_HZ;
     while (this.acc >= step && n < 6) { this.sim.step(); this.acc -= step; n++; }
@@ -128,7 +158,7 @@ export class SimView {
     }
     this.crowd.update(dt);
     this.ecoV.update(dt);
-    ev.length = 0;
+    ev.length = 0; this.checkOver();
     this.fogV.update(); this.cv.update(dt, this.crowd.lod);
     this.updateMarkers(dt);
     this.drawMini();
@@ -196,6 +226,7 @@ export class SimView {
   private bind() {
     const c = this.canvas;
     c.addEventListener('mousedown', e => {
+      if (e.button === 0 && this.amoveMode) { const g = this.rc.groundAt(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1)); this.amoveMode = false; this.canvas.style.cursor = ''; const sol = [...this.selected].filter(i => this.sim.type[i] !== 0); if (g && sol.length) { this.sim.command({ type: 'move', ids: sol, x: g.x, z: g.z, amove: true }); this.flash(g.x, g.z); } return; }
       if (e.button === 0) { if (this.ecoV.tryPlace()) return; this.down = { x: e.clientX, y: e.clientY, shift: e.shiftKey }; this.boxing = false; }
       else if (e.button === 2) { this.command(e.clientX, e.clientY); }
     });
@@ -238,6 +269,8 @@ export class SimView {
           this.lastGroupKey = this.groupKey(n); this.lastGroupT = now;
         }
       }
+      if (e.code === 'KeyC' && [...this.selected].some(i => this.sim.type[i] !== 0)) { this.amoveMode = true; this.canvas.style.cursor = 'crosshair'; this.ecoV.toast('Anfallsmarsch: klicka var de ska gå'); }
+      if (e.code === 'Escape') { this.amoveMode = false; this.canvas.style.cursor = ''; }
       if (e.code === 'KeyX' && this.selected.size) this.sim.command({ type: 'stop', ids: [...this.selected].sort((a, b) => a - b) });
       if (e.code === 'KeyA' && e.ctrlKey) { e.preventDefault(); this.boxSelect(0, 0, innerWidth, innerHeight, false); }
     });

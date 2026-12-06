@@ -181,6 +181,11 @@ if (qp === 'low' || qp === 'med' || qp === 'high') { auto = false; setQuality(qp
 setHour(startHour);
 resize();
 rc.introOn = qs.get('intro') !== '0';
+if (qs.get('start')) view.start(parseInt(qs.get('ai') ?? '1', 10));
+document.querySelectorAll('#menu [data-lv]').forEach(b => (b as HTMLElement).onclick = () => view.start(parseInt((b as HTMLElement).dataset.lv!, 10)));
+if (SimView.hasSave()) { const b = $('contbtn'); b.style.display = 'inline-block'; b.onclick = () => view.load(); }
+$('tipx').onclick = () => { (view as any).tipOff = true; $('tip2').style.display = 'none'; };
+$('again').onclick = () => { location.href = location.pathname + '?start=1&ai=' + view.level; };
 if (qs.get('stress')) { stressPos = view.stress(parseInt(qs.get('stress')!, 10)); }
 if (qs.get('cam')) { const [x, z, d, y] = qs.get('cam')!.split(',').map(Number); rc.target.set(x, 2.5, z); (rc as any).tT.set(x, 2.5, z); rc.dist = (rc as any).tDist = d; if (y !== undefined) rc.yaw = (rc as any).tYaw = y; rc.introOn = false; }
 setTimeout(() => { $('loading').style.opacity = '0'; setTimeout(() => $('loading').remove(), 900); }, 400);
