@@ -3,8 +3,9 @@ import { Noise, clamp, lerp, smoothstep, mulberry32 } from './noise';
 export const SEA = 0;
 export const WORLD = 240;           // terrängens bredd i enheter, centrerad i origo
 export const PLAY = 70;             // kameran hålls inom +-PLAY
-export const noise = new Noise(7);
-const noise2 = new Noise(19);
+export let noise = new Noise(7);
+let noise2 = new Noise(19);
+export let WORLD_SEED = 7;
 
 export const CENTER = { x: 2, z: 2 };
 
@@ -115,3 +116,32 @@ export function footprintBlocked(x: number, z: number, margin = 0): boolean {
 }
 export function inPond(x: number, z: number, margin = 0) { return Math.hypot(x - POND.x, z - POND.z) < POND.r + 3 + margin; }
 export { mulberry32, clamp, lerp, smoothstep };
+
+/** Fiendens basplats: jämn, nåbar mark långt från byn. Rent terrängbaserad så att skogen kan lämna en glänta. */
+function pickEnemySite(): { x: number; z: number } | null {
+  const N = 160, O = -80; const ok = new Uint8Array(N * N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = O + i + 0.5, z = O + j + 0.5; ok[j * N + i] = heightAt(x, z) >= 0.25 && slopeAt(x, z) <= 0.9 && !inPond(x, z, -1.5) ? 1 : 0; }
+  const seen = new Uint8Array(N * N); const si = Math.floor(4 - O), sj = Math.floor(12 - O); const q = [sj * N + si]; seen[q[0]] = 1;
+  for (let h = 0; h < q.length; h++) { const k = q[h], ci = k % N, cj = (k / N) | 0; for (let d = 0; d < 4; d++) { const a = ci + [1, -1, 0, 0][d], b = cj + [0, 0, 1, -1][d]; if (a < 0 || b < 0 || a >= N || b >= N) continue; const kk = b * N + a; if (seen[kk] || !ok[kk]) continue; seen[kk] = 1; q.push(kk); } }
+  let best: { x: number; z: number } | null = null, bs = -1e9;
+  for (let z = -62; z <= 62; z += 3) for (let x = -62; x <= 62; x += 3) {
+    const d = Math.hypot(x - 4, z); if (d < 44 || d > 90) continue;
+    let good = true; let sl = 0;
+    for (let a = 0; a < 16 && good; a++) for (const r of [6, 12, 17]) { const px = x + Math.cos(a * 0.3927) * r, pz = z + Math.sin(a * 0.3927) * r; const c = Math.floor(pz - O) * N + Math.floor(px - O); if (!ok[c] || !seen[c]) { good = false; break; } sl += slopeAt(px, pz); }
+    if (!good || heightAt(x, z) < 1.2) continue;
+    const sc = Math.min(d, 70) - sl * 2 - Math.abs(d - 62) * 0.2; if (sc > bs) { bs = sc; best = { x, z }; }
+  }
+  return best;
+}
+export let ENEMY_SITE = pickEnemySite();
+if (ENEMY_SITE) PLACES.push({ id: 'enemy', x: ENEMY_SITE.x, z: ENEMY_SITE.z, rot: 0, r: 20 });
+/** Ny karta ur ett frö. Anropas före allt som bygger världen. Provar närliggande frön tills en fiendebas får plats. Returnerar fröet som används. */
+export function reseed(seed: number): number {
+  for (let k = 0; k < 40; k++) {
+    const sd = seed + k * 131; noise = new Noise(sd); noise2 = new Noise(19 + (sd - 7) * 13); WORLD_SEED = sd;
+    const i = PLACES.findIndex(p => p.id === 'enemy'); if (i >= 0) PLACES.splice(i, 1);
+    ENEMY_SITE = pickEnemySite();
+    if (ENEMY_SITE) { PLACES.push({ id: 'enemy', x: ENEMY_SITE.x, z: ENEMY_SITE.z, rot: 0, r: 20 }); return sd; }
+  }
+  return WORLD_SEED;
+}
