@@ -4,6 +4,7 @@ import { Builder, mat, ico, cone } from './geom';
 import { heightAt, FOOT } from './world';
 import { RES, BK, BNAME, BCOST, BSIZE, BTIME, TRAINS, UCOST, UTIME, RNode } from './sim/eco';
 import type { SimView } from './view';
+import { sfx } from './audio';
 import { VARIANT } from './sim/skifte';
 
 const UNAME = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding'];
@@ -72,7 +73,7 @@ export class EcoView {
       else if (e.kind === 'node') this.addNode(e.node!);
       else if (e.kind === 'shift') this.shiftEvent(e);
       else if (e.kind === 'depleted') { const n = eco.nodes[e.node!]; this.nodeGone(e.node!, n); }
-      else if (e.kind === 'built') { const b = eco.buildings[e.bld!]; if (b.team === 0 && b.id >= this.nStatic) this.toast(BNAME[b.kind] + ' klar'); }
+      else if (e.kind === 'built') { const b = eco.buildings[e.bld!]; if (b.team === 0 && b.id >= this.nStatic) { this.toast(BNAME[b.kind] + ' klar'); sfx.build(); } }
     }
     this.toastT -= dt; if (this.toastT < 0) $('toast').style.opacity = '0';
     this.sigT -= dt;
@@ -97,6 +98,7 @@ export class EcoView {
   }
   private shiftEvent(e: { text?: string; node?: number; bld?: number; unit?: number }) {
     const sk = this.v.sim.skifte; const nm = VARIANT[e.node ?? 0];
+    if (e.text === 'warn') sfx.horn(); if (e.text === 'done') { sfx.shift(); this.v.shiftShow(e.node ?? 0); }
     if (e.text === 'warn') this.toast(`Skifte ${(e.bld ?? 0) + 1} nalkas: ${nm}`);
     else if (e.text === 'done') { this.toast(`Skiftet kom: ${nm}. Kartan har ändrats`); }
     else if (e.text === 'follow' && e.unit === 0) this.toast('Du har lärt dig Skiftet');
@@ -129,7 +131,7 @@ export class EcoView {
       pop.querySelectorAll('button').forEach(b => (b as HTMLElement).onclick = () => { if (!ok) { this.toast('För lite resurser'); return; } sim.command({ type: 'shift', ids: [], kind: parseInt((b as HTMLElement).dataset.v!, 10), team: 0 }); pop.style.display = 'none'; });
     });
   }
-  toast(t: string) { const el = $('toast'); el.textContent = t; el.style.opacity = '1'; this.toastT = 2.6; }
+  toast(t: string) { if (/^(För lite|Här går det inte)/.test(t)) sfx.err(); const el = $('toast'); el.textContent = t; el.style.opacity = '1'; this.toastT = 2.6; }
 
   // --- plockning
   nodeAt(px: number, py: number, maxPx = 30): number {

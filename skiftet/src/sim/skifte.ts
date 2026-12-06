@@ -8,16 +8,18 @@ import { BK, NT_MAT, NT_ORE, NT_FIELD, RNode } from './eco';
 export const SHIFT_COST: number[][] = [[350, 250, 0], [600, 0, 400]];
 export const WARN_TICKS = 20 * 60, FOLLOW_TICKS = 20 * 50, EFTERSKEN = 20 * 90;
 export const VARIANT = ['Vått', 'Torrt'];
-export const SEA_DELTA = [0.9, -0.8];
+export const SEA_DELTA = [1.5, -1.2];
 
 export class Skifte {
+  diff: Int8Array | null = null; changed: { x: number; z: number }[] = [];
   stage = 0; level = [0, 0]; variants: number[] = []; sea = 0; lastDone = -1e9;
   pending: { team: number; variant: number; at: number } | null = null; follow: number[] = [-1, -1];
-  private base: Uint8Array | null = null; private water: Uint8Array | null = null;
+  private initWater: Uint8Array | null = null; private base: Uint8Array | null = null; private water: Uint8Array | null = null;
   constructor(private sim: Sim) {}
   private init() {
     if (this.base) return; const g = this.sim.grid, n = g.n; this.base = buildWorldGrid(false).blocked; this.water = new Uint8Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) this.water[j * n + i] = isWaterAt(g.ox + i + 0.5, g.oz + j + 0.5, 0) ? 1 : 0;
+    this.initWater = this.water.slice();
   }
   cost(team: number): number[] | null {
     const lv = this.level[team];
@@ -49,6 +51,9 @@ export class Skifte {
       if (old[k] === nw[k]) continue; const cx = g.ox + (k % n) + 0.5, cz = g.oz + ((k / n) | 0) + 0.5;
       if (nw[k]) { g.blocked[k] = 1; flooded.push(k); } else if (!base[k] && !covered(cx, cz)) { g.blocked[k] = 0; dried.push(k); }
     }
+    if (!this.diff) this.diff = new Int8Array(n * n);
+    for (let k = 0; k < n * n; k++) this.diff[k] = nw[k] === this.initWater![k] ? 0 : nw[k] ? 1 : -1;
+    this.changed = [...flooded, ...dried].map(k => ({ x: g.ox + (k % n) + 0.5, z: g.oz + ((k / n) | 0) + 0.5 }));
     this.water = nw; this.sea = newSea; s.invalidateFlows();
     // byggnader i översvämmade rutor rasar
     for (const b of e.buildings) { if (b.dead) continue; const c = s.cellOf(b.x, b.z); if (c.i >= 0 && c.j >= 0 && c.i < n && c.j < n && nw[c.j * n + c.i] && old[c.j * n + c.i] === 0) e.destroy(b.id); }

@@ -5,15 +5,15 @@ import { BK, BCOST, UCOST, NT_MAT, NT_WOOD, NT_ORE, NT_FIELD, FIELD_SLOTS } from
 /** Datorn: spelar med samma regler och kommandon som spelaren, ingen resursfusk. Beslut var period:e tick. */
 export interface AiCfg { name: string; workers: number; wave0: number; waveGrow: number; grace: number; period: number; barracks: number }
 export const LEVELS: AiCfg[] = [
-  { name: 'Lärling', workers: 14, wave0: 11, waveGrow: 3, grace: 20 * 60 * 5, period: 24, barracks: 1 },
-  { name: 'Gesäll', workers: 22, wave0: 14, waveGrow: 4, grace: 20 * 60 * 3.5, period: 12, barracks: 2 },
-  { name: 'Mästare', workers: 30, wave0: 18, waveGrow: 5, grace: 20 * 60 * 2.5, period: 6, barracks: 3 },
+  { name: 'Lärling', workers: 14, wave0: 11, waveGrow: 3, grace: 20 * 60 * 6.5, period: 24, barracks: 1 },
+  { name: 'Gesäll', workers: 22, wave0: 16, waveGrow: 4, grace: 20 * 60 * 5, period: 12, barracks: 2 },
+  { name: 'Mästare', workers: 34, wave0: 24, waveGrow: 6, grace: 20 * 60 * 4, period: 6, barracks: 3 },
 ];
 
 /** Personligheter: Vargen pressar tidigt med små vågor, Bonden bygger ekonomi och kommer sent med stora vågor. */
 export const PERSONAS = ['Vargen', 'Bonden'];
 export function makeCfg(level: number, persona: number): AiCfg {
-  const b = LEVELS[level]; if (persona === 0) return { ...b, name: b.name + ' (Vargen)', workers: b.workers - 4, wave0: Math.max(7, b.wave0 - 4), waveGrow: b.waveGrow - 1, grace: Math.round(b.grace * 0.7), barracks: b.barracks + 1 };
+  const b = LEVELS[level]; if (persona === 0) return { ...b, name: b.name + ' (Vargen)', workers: b.workers - 1, wave0: b.wave0, waveGrow: b.waveGrow, grace: Math.round(b.grace * 0.9), barracks: b.barracks };
   return { ...b, name: b.name + ' (Bonden)', workers: b.workers + 6, wave0: b.wave0 + 6, waveGrow: b.waveGrow + 2, grace: Math.round(b.grace * 1.25) };
 }
 

@@ -8,6 +8,7 @@ import { EcoView } from './ecoview';
 import { FogView, CombatView } from './combatview';
 import { BK } from './sim/eco';
 import { Ai, LEVELS, makeCfg } from './sim/ai';
+import { sfx } from './audio';
 
 const NAMES = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding'];
 const TNAME: UnitType[] = ['worker', 'holder', 'slinger', 'runner', 'chief'];
@@ -128,14 +129,14 @@ export class SimView {
     else if (soldiers >= 10) t = 'Markera soldater och tryck C, sedan klicka, för anfallsmarsch. Datorns bas ligger långt bort. Förstör dess Hjärta och Kasern för att vinna.';
     if (!t || hearth.dead) { el.style.display = 'none'; return; } el.style.display = 'block'; $('tip2txt').textContent = t;
   }
-  persona = 0;
+  persona = 0; paused = false;
   start(level: number, persona = 0) {
     try { localStorage.removeItem('skiftet.save'); } catch { /* */ }
     this.level = level; this.persona = persona; this.started = true; this.sim.ais.push(new Ai(this.sim, 1, makeCfg(level, persona)));
     $('menu').style.display = 'none'; this.ecoV.toast('Lycka till! Datorn är ' + makeCfg(level, persona).name);
   }
   private checkOver() {
-    if (this.over || this.sim.winner < 0) return; this.over = true; const w = this.sim.winner === 0; const cap = this.sim.reason === 'kapitulation'; const m = Math.floor(this.sim.endTick / 1200), sc = Math.floor((this.sim.endTick % 1200) / 20);
+    if (this.over || this.sim.winner < 0) return; this.over = true; if (this.sim.winner === 0) sfx.win(); else sfx.lose(); const w = this.sim.winner === 0; const cap = this.sim.reason === 'kapitulation'; const m = Math.floor(this.sim.endTick / 1200), sc = Math.floor((this.sim.endTick % 1200) / 20);
     $('overtitle').textContent = w ? 'Seger' : 'Nederlag'; $('overtitle').className = w ? 'win' : 'lose';
     $('overtxt').textContent = `${w ? (cap ? 'Datorn gav upp: Hjärtat föll och armén var slut' : 'Datorns bas föll') : (cap ? 'Du gav upp' : 'Din bas föll')} efter ${m} min ${sc} s. Du besegrade ${this.sim.combat.kills[0]} fiender och förlorade ${this.sim.combat.kills[1]}.`;
     $('over').style.display = 'flex';
@@ -143,7 +144,7 @@ export class SimView {
 
   // --- uppdatering
   update(dt: number, camDist: number) {
-    this.syncAgents(); if (!this.started) dt = 0;
+    this.syncAgents(); if (!this.started || this.paused) dt = 0;
     if (this.replay) { this.stepReplay(); dt = 0; this.acc = 0; }
     else if (this.started) { this.saveT += dt; this.tipsT += dt; if (this.saveT > 20) { this.saveT = 0; if (this.sim.winner < 0) this.save(); } if (this.tipsT > 1) { this.tipsT = 0; this.tips(); } }
     this.acc += Math.min(dt, 0.25);
@@ -154,8 +155,10 @@ export class SimView {
     this.crowd.lod = THREE.MathUtils.clamp(camDist / 42, 1, 1.7);
     const ev = this.sim.eco.events;
     for (const e of ev) {
+      if (e.kind === 'shot') { const p = e.unit !== undefined ? this.posOf(e.unit) : null; if (p && p.distanceTo(this.rc.target) < 45) { if (e.text === 'r') sfx.shot(); else sfx.hit(); } }
+      if (e.kind === 'destroyed') sfx.collapse();
       if (e.kind === 'shot' && e.text === 'r') { const f = this.posOf(e.unit!), t = e.node !== undefined ? this.posOf(e.node) : this.bldPos(e.bld!); if (f && t) this.cv.shot(f.setY(f.y + 1.1), t.setY(t.y + 0.9)); }
-      if (e.kind === 'died') { const a = this.agents[e.unit!]; if (a) a.dying = true; this.selected.delete(e.unit!); this.selDirty = true; }
+      if (e.kind === 'died') { if (this.visible(e.unit!)) sfx.die(); const a = this.agents[e.unit!]; if (a) a.dying = true; this.selected.delete(e.unit!); this.selDirty = true; }
     }
     for (let i = 0; i < s.count; i++) {
       const a = this.agents[i]; if (!a) continue;
@@ -284,6 +287,7 @@ export class SimView {
       }
       if (e.code === 'KeyC' && [...this.selected].some(i => this.sim.type[i] !== 0)) { this.amoveMode = true; this.canvas.style.cursor = 'crosshair'; this.ecoV.toast('Anfallsmarsch: klicka var de ska gå'); }
       if (e.code === 'Escape') { this.amoveMode = false; this.canvas.style.cursor = ''; }
+      if (e.code === 'KeyP') { this.paused = !this.paused; this.ecoV.toast(this.paused ? 'Pausat (P)' : 'Fortsätter'); }
       if (e.code === 'KeyX' && this.selected.size) this.sim.command({ type: 'stop', ids: [...this.selected].sort((a, b) => a - b) });
       if (e.code === 'KeyA' && e.ctrlKey) { e.preventDefault(); this.boxSelect(0, 0, innerWidth, innerHeight, false); }
     });
@@ -300,10 +304,12 @@ export class SimView {
   selSig() { const cnt = [0, 0, 0, 0, 0]; for (const i of this.selected) cnt[this.sim.type[i]]++; return cnt; }
   renderUnitPanel(el: HTMLElement, extra: string) {
     const cnt = this.selSig();
-    if (!this.selected.size) { el.innerHTML = '<div class="empty">Dra en ruta eller klicka på dina enheter eller byggnader. Högerklick flyttar, samlar eller hjälper till att bygga.</div>'; return; }
+    if (!this.selected.size) { el.innerHTML = '<div class="empty">Dra en ruta eller klicka på dina enheter eller byggnader. Högerklick flyttar, samlar eller hjälper till att bygga.<br><small>Tangenter: X stopp · C anfallsmarsch · H hus · L lager · G åker · K kasern · T träna · . lediga · Ctrl+1..9 grupper · mittenknapp panorera · WASD · Q/E vrid</small></div>'; return; }
     let h = `<div class="tot">${this.selected.size} markerade</div><div class="chips">`;
     for (let t = 0; t < 5; t++) if (cnt[t]) h += `<span class="chip t${t}">${cnt[t]} ${NAMES[t]}</span>`;
-    h += '</div>' + extra; el.innerHTML = h;
+    const hasSol = [...this.selected].some(i => this.sim.type[i] !== 0);
+    h += '</div><div class="btns cmd"><button data-k="KeyX">Stopp <small>X</small></button>' + (hasSol ? '<button data-k="KeyC">Anfallsmarsch <small>C</small></button>' : '') + '</div>' + extra; el.innerHTML = h;
+    el.querySelectorAll('.cmd button').forEach(b => (b as HTMLElement).onclick = () => dispatchEvent(new KeyboardEvent('keydown', { code: (b as HTMLElement).dataset.k })));
   }
 
   // --- minikarta
@@ -328,11 +334,30 @@ export class SimView {
     // dimmans rutnät täcker -80..80, minikartan -R..R
     const k = S / (2 * R); g.imageSmoothingEnabled = true; g.drawImage(this.miniFog, (f.n ? (-80 + R) * k : 0), (-80 + R) * k, f.n * k, f.n * k);
   }
+  private shiftCv: HTMLCanvasElement | null = null; private shiftVer = -1; shiftPulse = 0;
+  /** Minikartan: vad Skiftena har tagit (blått) och gett (sand), med en pulserande ring efter ett Skifte. */
+  private drawMiniShift(g: CanvasRenderingContext2D, S: number, R: number) {
+    const sk = this.sim.skifte; if (!sk.diff) return; const n = this.sim.grid.n, gr = this.sim.grid;
+    if (this.shiftVer !== sk.stage) {
+      this.shiftVer = sk.stage; const c = this.shiftCv = document.createElement('canvas'); c.width = c.height = n; const cc = c.getContext('2d')!; const im = cc.createImageData(n, n);
+      for (let k = 0; k < n * n; k++) { const d = sk.diff[k]; if (!d) continue; im.data[k * 4] = d > 0 ? 40 : 232; im.data[k * 4 + 1] = d > 0 ? 130 : 200; im.data[k * 4 + 2] = d > 0 ? 230 : 110; im.data[k * 4 + 3] = 230; }
+      cc.putImageData(im, 0, 0);
+    }
+    const k = S / (2 * R); g.imageSmoothingEnabled = false; g.drawImage(this.shiftCv!, (gr.ox + R) * k, (gr.oz + R) * k, n * k, n * k);
+    if (this.shiftPulse > 0 && sk.changed.length) { let cx = 0, cz = 0; for (const p of sk.changed) { cx += p.x; cz += p.z; } cx /= sk.changed.length; cz /= sk.changed.length; const t = this.shiftPulse; g.strokeStyle = `rgba(255,230,140,${Math.min(1, t / 3)})`; g.lineWidth = 2; g.beginPath(); g.arc((cx / R / 2 + 0.5) * S, (cz / R / 2 + 0.5) * S, 8 + (10 - t) * 3, 0, 6.3); g.stroke(); this.shiftPulse = Math.max(0, t - 1 / 60); }
+  }
+  /** Skiftet slår igenom: kameran flyger dit kartan ändrades och skärmen skiftar färg en stund. */
+  shiftShow(variant: number) {
+    const sk = this.sim.skifte; this.shiftPulse = 10;
+    const fl = $('skflash'); fl.style.background = variant ? 'radial-gradient(#ffd27a55,#d98a2a22)' : 'radial-gradient(#6ab8ff55,#1f5fb022)'; fl.style.opacity = '1'; setTimeout(() => { fl.style.opacity = '0'; }, 2600);
+    if (sk.changed.length) { let best = sk.changed[0], bd = 1e9; const hx = this.sim.eco.buildings[0].x, hz = this.sim.eco.buildings[0].z; for (const p of sk.changed) { const d = Math.hypot(p.x - hx, p.z - hz); if (d < bd) { bd = d; best = p; } } this.rc.moveTo(best.x, best.z); this.rc.dist = Math.max(this.rc.dist, 60); (this.rc as any).tDist = Math.max((this.rc as any).tDist, 60); }
+  }
   private drawMini() {
     const g = this.mini.getContext('2d')!; const S = this.mini.width; const R = PLAY * 1.15; g.clearRect(0, 0, S, S); g.drawImage(this.miniBase, 0, 0, S, S);
     const u = (v: number) => (v / R / 2 + 0.5) * S; const s = this.sim;
     for (let i = 0; i < s.count; i++) { if (!this.visible(i)) continue; g.fillStyle = s.team[i] ? '#e0452d' : '#3fa6e0'; const big = s.type[i] === 4 ? 3.4 : 2.6; g.fillRect(u(s.wx(i)) - big / 2, u(s.wz(i)) - big / 2, big, big); if (this.selected.has(i)) { g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(u(s.wx(i)) - 2.4, u(s.wz(i)) - 2.4, 4.8, 4.8); } }
     for (const b of this.sim.eco.buildings) { if (b.kind === BK.field && b.id < 11) continue; g.fillStyle = b.team ? '#a0301f' : b.kind === BK.field ? '#c9ad4c' : '#3a2a1a'; if (!b.done) g.globalAlpha = 0.5; g.fillRect(u(b.x - b.hw * 0.7), u(b.z - b.hd * 0.7), Math.max(2, u(b.x + b.hw * 0.7) - u(b.x - b.hw * 0.7)), Math.max(2, u(b.z + b.hd * 0.7) - u(b.z + -b.hd * 0.7))); g.globalAlpha = 1; }
+    this.drawMiniShift(g, S, R);
     this.drawMiniFog(g, S, R);
     // kamerans synfält
     g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); const pts: [number, number][] = [[-1, 1], [1, 1], [1, -1], [-1, -1]];

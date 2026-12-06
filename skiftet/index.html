@@ -10,7 +10,7 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:non
 .title{position:fixed;left:18px;top:14px;font:700 15px "Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;letter-spacing:.18em;text-transform:uppercase;color:var(--guld);text-shadow:0 2px 8px #000a;pointer-events:none}
 .title small{display:block;font:12px system-ui;letter-spacing:.04em;text-transform:none;color:var(--perg);opacity:.8;margin-top:2px}
 #fps{position:fixed;right:14px;top:12px;padding:6px 10px;border-radius:8px;background:#1b1a17b8;border:1px solid #9a6a3266;font-size:13px;min-width:120px;text-align:right;backdrop-filter:blur(3px)}
-#hint{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);padding:7px 14px;border-radius:999px;background:#1b1a17b8;border:1px solid #9a6a3244;font-size:12.5px;color:var(--perg);white-space:nowrap;backdrop-filter:blur(3px);transition:opacity .6s}
+#hint{display:none!important;position:fixed;left:50%;bottom:14px;transform:translateX(-50%);padding:7px 14px;border-radius:999px;background:#1b1a17b8;border:1px solid #9a6a3244;font-size:12.5px;color:var(--perg);white-space:nowrap;backdrop-filter:blur(3px);transition:opacity .6s}
 #gear{position:fixed;right:14px;top:56px;width:38px;height:38px;border-radius:10px;background:#1b1a17b8;border:1px solid #9a6a3266;color:var(--guld);font-size:19px;cursor:pointer}
 #panel{position:fixed;right:14px;top:104px;width:300px;max-height:calc(100% - 130px);overflow:auto;padding:14px;border-radius:14px;background:linear-gradient(#2a2620f2,#221f1af2);border:1px solid #9a6a32aa;box-shadow:0 10px 40px #000a;display:none}
 #panel h3{margin:0 0 8px;font:700 13px "Palatino Linotype",Georgia,serif;letter-spacing:.14em;text-transform:uppercase;color:var(--guld)}
@@ -42,6 +42,7 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:non
 #idle{padding:5px 12px;border-radius:999px;border:1px solid #9a6a3288;background:#3a3329;color:var(--text);cursor:pointer;font:inherit;font-size:13px}
 #skbtn{padding:5px 12px;border-radius:999px;border:1px solid #4a86c8;background:#1d3550;color:#dbeaff;cursor:pointer;font:inherit;font-size:13px}
 #skbtn.go{background:#4a86c8;color:#0d1a2a;font-weight:700}
+#skflash{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity 2.4s;z-index:4}
 #skpop{position:fixed;left:50%;top:60px;transform:translateX(-50%);display:none;gap:10px;padding:12px;border-radius:14px;background:#14202eee;border:1px solid #4a86c8aa;z-index:7;box-shadow:0 8px 28px #000a}
 #skpop button{width:210px;text-align:left;padding:10px 12px;border-radius:10px;border:1px solid #4a86c855;background:#1d3550;color:#e8f0ff;cursor:pointer;font:inherit;font-size:13px;line-height:1.35}
 #skpop button:hover{background:#27456a}#skpop button.no{opacity:.45}#skpop b{display:block;font-size:15px;margin-bottom:3px}
@@ -75,7 +76,7 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:non
 <canvas id="c" tabindex="0"></canvas>
 <div id="menu"><h1>Skiftet</h1><p>Havsfolkens tid. Bygg upp byn, samla Mat, Virke och Malm, träna folk och förstör datorns Hjärta och Kasern innan den förstör dina.</p><div class="lv"><button data-lv="0">Lärling<small>Lugn dator</small></button><button data-lv="1">Gesäll<small>Jämn dator</small></button><button data-lv="2">Mästare<small>Hård dator</small></button></div><div style="margin:6px 0;font-size:14px">Datorns personlighet <select id="persona"><option value="0">Vargen: pressar tidigt</option><option value="1">Bonden: bygger och slår sent</option></select> <button id="newmap" style="margin-left:8px">Ny karta</button> <small id="seedtxt"></small></div><button id="contbtn" style="display:none;margin:8px 0">Fortsätt sparat parti</button><p style="font-size:13px;opacity:.8">Markera dina enheter med vänsterknappen, högerklick flyttar, samlar och anfaller. H, L, G, K bygger. C ger anfallsmarsch.</p></div><div id="over"><h2 id="overtitle"></h2><p id="overtxt"></p><button id="again">Spela igen</button></div>
 <div id="selbox"></div><canvas id="mini" width="180" height="180"></canvas><div id="selpanel"></div>
-<div id="resbar"><div id="resvals"></div><button id="idle">Lediga: 0</button><button id="skbtn" style="display:none">Skifte</button></div><div id="skpop"></div><div id="skban"></div><div id="toast"></div><div id="tip2"><span id="tip2txt"></span><button id="tipx" title="Dölj tips">✕</button></div><div id="tip"></div>
+<div id="resbar"><div id="resvals"></div><button id="idle">Lediga: 0</button><button id="skbtn" style="display:none">Skifte</button></div><div id="skflash"></div><div id="skpop"></div><div id="skban"></div><div id="toast"></div><div id="tip2"><span id="tip2txt"></span><button id="tipx" title="Dölj tips">✕</button></div><div id="tip"></div>
 <div class="title">Skiftet<small>Havsfolkens tid</small></div>
 <div id="fps">… fps</div>
 <button id="gear" title="Inställningar (Esc)">⚙</button>
@@ -85,6 +86,8 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;outline:non
   <h3>Tid på dagen</h3>
   <label><span id="hlab">16:30</span><input id="hour" type="range" min="0" max="24" step="0.05" value="16.5"></label>
   <div class="row"><button id="play">Spela av dygn</button><button id="goldn">Gyllene</button><button id="night">Natt</button></div>
+  <h3>Ljud</h3>
+  <div class="row"><input id="vol" type="range" min="0" max="1" step="0.05" value="0.5" style="flex:1"><button id="mute">Ljud på</button></div>
   <h3>Parti</h3>
   <div class="row"><button id="savebtn">Spara</button><button id="loadbtn">Ladda sparat</button></div>
   <h3>Prov</h3>

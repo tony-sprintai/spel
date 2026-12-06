@@ -6,6 +6,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { buildTerrain, buildHeightTexture, shared } from './terrain';
 import { Ai, makeCfg } from './sim';
+import { sfx } from './audio';
 import { buildWater, waterUniforms } from './water';
 import { Atmosphere } from './sky';
 import { buildProps, buildAO, treePositions } from './props';
@@ -205,3 +206,12 @@ setTimeout(() => { $('loading').style.opacity = '0'; setTimeout(() => $('loading
 (window as any).__crowd = crowd; (window as any).__cam = (x: number, z: number, d: number, y: number) => { rc.target.set(x, 2.5, z); (rc as any).tT.set(x, 2.5, z); rc.dist = (rc as any).tDist = d; rc.yaw = (rc as any).tYaw = y; rc.introOn = false; }; (window as any).__stressPos = () => stressPos; (window as any).__stress = (n: number) => { if (!stressPos) stressPos = view.stress(n); return stressPos; }; (window as any).__view = view; (window as any).__bot = (lv: number, p: number) => { view.sim.ais.push(new Ai(view.sim, 0, makeCfg(lv, p))); };
 frame();
 void Z; void PLAY; void theme;
+
+// ljud: startar vid första klicket, volym och ljud av i ⚙
+addEventListener('pointerdown', () => { sfx.init(); if (!(document.querySelector('#menu') as HTMLElement).style.display || (document.querySelector('#menu') as HTMLElement).style.display === 'none') sfx.click(); }, true);
+const volEl = $('vol') as HTMLInputElement, muteEl = $('mute');
+const applyVol = () => { const m = localStorage.getItem('skiftet.mute') === '1'; sfx.set(parseFloat(volEl.value), m); muteEl.textContent = m ? 'Ljud av' : 'Ljud på'; };
+try { volEl.value = localStorage.getItem('skiftet.vol') ?? '0.5'; } catch { /* */ }
+volEl.oninput = () => { try { localStorage.setItem('skiftet.vol', volEl.value); } catch { /* */ } applyVol(); };
+muteEl.onclick = () => { try { localStorage.setItem('skiftet.mute', localStorage.getItem('skiftet.mute') === '1' ? '0' : '1'); } catch { /* */ } applyVol(); };
+applyVol();
