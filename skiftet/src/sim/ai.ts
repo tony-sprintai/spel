@@ -28,8 +28,8 @@ export class Ai {
     const s = this.sim, sk = s.skifte, t = this.team; const c = sk.cost(t); if (!c || sk.follow[t] >= 0) return;
     const e = s.eco, afford = [0, 1, 2].every(k => e.res[t * 3 + k] >= c[k] + 40);
     if (sk.level[t] < sk.stage) { if (afford) this.cmd({ type: 'shift', ids: [], kind: 0 }); else this.saving = true; return; }
-    const when = sk.stage === 0 ? 20 * 60 * 4.5 : 20 * 60 * 9; if (s.tick < when) return; if (!afford) { this.saving = true; return; }
-    this.cmd({ type: 'shift', ids: [], kind: sk.stage === 0 ? this.persona() : 1 - (sk.variants[0] ?? 0) });
+    const when = 20 * 60 * [4.5, 9, 14, 19][sk.stage]; if (s.tick < when) return; if (!afford) { this.saving = true; return; }
+    this.cmd({ type: 'shift', ids: [], kind: sk.stage === 0 ? this.persona() : 1 - (sk.variants[sk.stage - 1] ?? 0) });
   }
   private cmd(c: Parameters<Sim['command']>[0]) { this.sim.command({ ...c, ai: true, team: this.team }); }
   private spot(kind: number, hx: number, hz: number): { x: number; z: number } | null {

@@ -9,6 +9,7 @@ import { FogView, CombatView } from './combatview';
 import { BK } from './sim/eco';
 import { Ai, LEVELS, makeCfg } from './sim/ai';
 import { sfx } from './audio';
+import { FOLK } from './sim/combat';
 
 const NAMES = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding'];
 const TNAME: UnitType[] = ['worker', 'holder', 'slinger', 'runner', 'chief'];
@@ -88,11 +89,11 @@ export class SimView {
 
   // --- spara och ladda: simen är deterministisk, så ett sparat parti är nivå, tick och spelarens kommandon
   private saveT = 0; private tipsT = 0; private tipOff = false; private tutIdx = 0; private replay: { tick: number; cmds: any[]; i: number } | null = null;
-  save() { try { localStorage.setItem('skiftet.save', JSON.stringify({ v: 2, seed: (window as any).__seed, level: this.level, persona: this.persona, tick: this.sim.tick, log: this.sim.log.filter(c => !c.ai) })); } catch { /* fullt lager */ } }
+  save() { try { localStorage.setItem('skiftet.save', JSON.stringify({ v: 3, folks: this.folks, seed: (window as any).__seed, level: this.level, persona: this.persona, tick: this.sim.tick, log: this.sim.log.filter(c => !c.ai) })); } catch { /* fullt lager */ } }
   static hasSave() { try { return !!localStorage.getItem('skiftet.save'); } catch { return false; } }
   load() {
     const raw = localStorage.getItem('skiftet.save'); if (!raw) return; const d = JSON.parse(raw); if (d.seed && d.seed !== (window as any).__seed) { location.href = location.pathname + '?seed=' + d.seed + '&load=1'; return; }
-    this.level = d.level; this.persona = d.persona ?? 0; this.sim.ais.push(new Ai(this.sim, 1, makeCfg(d.level, this.persona))); this.replay = { tick: d.tick, cmds: d.log, i: 0 };
+    this.level = d.level; this.persona = d.persona ?? 0; this.folks = d.folks ?? [0, 1]; this.sim.folk = this.folks.slice(); this.sim.ais.push(new Ai(this.sim, 1, makeCfg(d.level, this.persona))); this.replay = { tick: d.tick, cmds: d.log, i: 0 };
     this.started = true; $('menu').style.display = 'none'; this.ecoV.toast('Laddar sparat parti …');
   }
   private stepReplay() {
@@ -129,16 +130,28 @@ export class SimView {
     else if (soldiers >= 10) t = 'Markera soldater och tryck C, sedan klicka, för anfallsmarsch. Datorns bas ligger långt bort. Förstör dess Hjärta och Kasern för att vinna.';
     if (!t || hearth.dead) { el.style.display = 'none'; return; } el.style.display = 'block'; $('tip2txt').textContent = t;
   }
-  persona = 0; paused = false;
-  start(level: number, persona = 0) {
+  persona = 0; paused = false; camp = -1;
+  static CAMP = [
+    { name: 'Första hamnen', text: 'Lär dig grunderna mot en lugn granne.', level: 0, persona: 1, folk: 0, opp: 1, seed: 7 },
+    { name: 'Vargen vid skogsbrynet', text: 'Skogsfolket pressar tidigt. Bygg försvar och slå tillbaka.', level: 0, persona: 0, folk: 0, opp: 1, seed: 21 },
+    { name: 'Bergens malm', text: 'Bergsfolket bygger ekonomi. Använd Skiftet för att få övertaget.', level: 1, persona: 1, folk: 3, opp: 2, seed: 33 },
+    { name: 'Stormflod', text: 'Strandfolket anfaller med löpare. Håll linjen.', level: 1, persona: 0, folk: 2, opp: 3, seed: 58 },
+    { name: 'Havets herre', text: 'Mästaren väntar. Allt du lärt dig behövs.', level: 2, persona: 1, folk: 1, opp: 0, seed: 91 },
+  ];
+  static campDone(): number { try { return parseInt(localStorage.getItem('skiftet.camp') ?? '0', 10); } catch { return 0; } }
+  folks = [0, 0];
+  start(level: number, persona = 0, folk = 0, oppFolk = -1) {
+    this.folks = [folk, oppFolk >= 0 ? oppFolk : (folk + 1 + ((window as any).__seed ?? 0)) % 4]; this.sim.folk = this.folks.slice();
     try { localStorage.removeItem('skiftet.save'); } catch { /* */ }
     this.level = level; this.persona = persona; this.started = true; this.sim.ais.push(new Ai(this.sim, 1, makeCfg(level, persona)));
-    $('menu').style.display = 'none'; this.ecoV.toast('Lycka till! Datorn är ' + makeCfg(level, persona).name);
+    $('menu').style.display = 'none'; this.ecoV.toast('Lycka till! Du är ' + FOLK[this.folks[0]].name + ', datorn är ' + makeCfg(level, persona).name + ' (' + FOLK[this.folks[1]].name + ')');
   }
   private checkOver() {
+    if (!this.over && this.sim.winner === 0 && this.camp >= 0) { try { localStorage.setItem('skiftet.camp', String(Math.max(SimView.campDone(), this.camp + 1))); } catch { /* */ } }
     if (this.over || this.sim.winner < 0) return; this.over = true; if (this.sim.winner === 0) sfx.win(); else sfx.lose(); const w = this.sim.winner === 0; const cap = this.sim.reason === 'kapitulation'; const m = Math.floor(this.sim.endTick / 1200), sc = Math.floor((this.sim.endTick % 1200) / 20);
     $('overtitle').textContent = w ? 'Seger' : 'Nederlag'; $('overtitle').className = w ? 'win' : 'lose';
     $('overtxt').textContent = `${w ? (cap ? 'Datorn gav upp: Hjärtat föll och armén var slut' : 'Datorns bas föll') : (cap ? 'Du gav upp' : 'Din bas föll')} efter ${m} min ${sc} s. Du besegrade ${this.sim.combat.kills[0]} fiender och förlorade ${this.sim.combat.kills[1]}.`;
+    const nx = $('nextm'); nx.style.display = w && this.camp >= 0 && this.camp + 1 < SimView.CAMP.length ? 'inline-block' : 'none';
     $('over').style.display = 'flex';
   }
 

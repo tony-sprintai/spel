@@ -5,7 +5,8 @@ import { heightAt } from '../world';
 import { BK, NT_MAT, NT_ORE, NT_FIELD, RNode } from './eco';
 
 /** Skiftena: två gånger ändras kartan för alla. Förvarning 60 s, sedan Vått eller Torrt. Den andre får Eftersken (halv kostnad i 90 s). */
-export const SHIFT_COST: number[][] = [[350, 250, 0], [600, 0, 400]];
+export const SHIFT_COST: number[][] = [[350, 250, 0], [600, 0, 400], [900, 500, 500], [1200, 800, 700]];
+export const MAXL = 4; export const ROMAN = ['I', 'II', 'III', 'IV'];
 export const WARN_TICKS = 20 * 60, FOLLOW_TICKS = 20 * 50, EFTERSKEN = 20 * 90;
 export const VARIANT = ['Vått', 'Torrt'];
 export const SEA_DELTA = [1.5, -1.2];
@@ -23,11 +24,11 @@ export class Skifte {
   }
   cost(team: number): number[] | null {
     const lv = this.level[team];
-    if (lv >= 2) return null;
-    if (lv === this.stage) { if (this.pending || this.stage >= 2) return null; return SHIFT_COST[this.stage]; }
+    if (lv >= MAXL) return null;
+    if (lv === this.stage) { if (this.pending || this.stage >= MAXL) return null; return SHIFT_COST[this.stage]; }
     const c = SHIFT_COST[lv]; const half = this.sim.tick - this.lastDone <= EFTERSKEN; return half ? c.map(v => v >> 1) : c;
   }
-  isLeader(team: number) { return this.level[team] === this.stage && this.stage < 2 && !this.pending; }
+  isLeader(team: number) { return this.level[team] === this.stage && this.stage < MAXL && !this.pending; }
   start(team: number, variant: number) {
     const e = this.sim.eco; const c = this.cost(team); if (!c || this.follow[team] >= 0) return;
     for (let k = 0; k < 3; k++) if (e.res[team * 3 + k] < c[k]) { e.msg('För lite ' + ['Mat', 'Virke', 'Malm'][[0, 1, 2].find(q => e.res[team * 3 + q] < c[q])!], team); return; }
@@ -43,7 +44,7 @@ export class Skifte {
   /** Ändrar kartan: havsnivå, vattenrutor, byggnader, fyndigheter och nya fyndigheter. */
   private apply(variant: number) {
     this.init(); const s = this.sim, g = s.grid, n = g.n, e = s.eco; const old = this.water!; const base = this.base!;
-    const newSea = this.sea + SEA_DELTA[variant]; const nw = new Uint8Array(n * n);
+    const newSea = Math.max(-2.6, Math.min(3.2, this.sea + SEA_DELTA[variant])); const nw = new Uint8Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) nw[j * n + i] = isWaterAt(g.ox + i + 0.5, g.oz + j + 0.5, newSea) ? 1 : 0;
     const covered = (cx: number, cz: number) => { for (const b of e.buildings) { if (b.dead || b.kind === BK.field) continue; if (e.distToBld(b, cx, cz) < 0.6) return true; } return false; };
     const flooded: number[] = [], dried: number[] = [];

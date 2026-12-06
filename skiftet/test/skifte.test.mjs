@@ -34,3 +34,11 @@ test('Datorn kapitulerar utan härd och armé', () => {
   for (let i = 0; i < s.count; i++) if (s.team[i] === 1 && s.type[i] !== 0) s.combat.kill(i);
   for (let i = 0; i < 60; i++) s.step(); assert.equal(s.winner, 0); assert.equal(s.reason, 'kapitulation');
 });
+
+test('Folk: Bergsfolket har tåligare hållare och snabbare malm, och partiet är deterministiskt', async () => {
+  const mk = (f0, f1) => { const s = new Sim(grid); s.folk = [f0, f1]; s.setupMatch(); s.ais.push(new Ai(s, 0, makeCfg(1, 1)), new Ai(s, 1, makeCfg(1, 0))); return s; };
+  const s = mk(2, 0); const hp = (t, ty) => { for (let i = 0; i < s.count; i++) if (s.team[i] === t && s.type[i] === ty) return s.combat.hp[i]; };
+  assert.equal(hp(0, 1), 150); assert.equal(hp(1, 1), 120);
+  const run = () => { const x = mk(3, 1); for (let i = 0; i < 20 * 60 * 5; i++) x.step(); return x.hash(); };
+  assert.equal(run(), run());
+});

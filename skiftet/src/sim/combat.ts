@@ -13,13 +13,20 @@ export const BONUS: number[][] = [[0, 0, 0, 0, 0], [0, 0, 0, 6, 0], [0, 5, 0, 0,
 export const BHP = [1500, 250, 350, 150, 800, 600];
 const BUILD_DIV = 2;   // vanliga vapen gör hälften mot byggnader
 
+/** Folken: procent på hälsa och skada per enhetstyp (arbetare, hållare, kastare, löpare, hövding) och skördefart per resurs (mat, virke, malm). */
+export const FOLK = [
+  { name: 'Havsfolket', info: 'Jämnt och förlåtande.', hp: [100, 100, 100, 100, 100], dmg: [100, 100, 100, 100, 100], gather: [100, 100, 100] },
+  { name: 'Skogsfolket', info: 'Virke 25 % snabbare, kastare 20 % mer skada.', hp: [100, 100, 100, 100, 100], dmg: [100, 100, 120, 100, 100], gather: [100, 125, 100] },
+  { name: 'Bergsfolket', info: 'Malm 25 % snabbare, hållare 25 % tåligare.', hp: [100, 125, 100, 100, 110], dmg: [100, 100, 100, 100, 100], gather: [100, 100, 125] },
+  { name: 'Strandfolket', info: 'Mat 25 % snabbare, löpare 20 % tåligare och mer skada.', hp: [100, 100, 100, 120, 100], dmg: [100, 100, 100, 120, 100], gather: [125, 100, 100] },
+];
 export class Combat {
   hp: Int32Array; alive: Uint8Array; tgt: Int32Array; tgtB: Int32Array; cd: Uint8Array; face: Int32Array; auto: Uint8Array; amove: Uint8Array; mvx: Int32Array; mvz: Int32Array;
   kills = [0, 0];
   constructor(private sim: Sim) {
     const c = sim.cap; this.hp = new Int32Array(c); this.alive = new Uint8Array(c); this.tgt = new Int32Array(c).fill(-1); this.tgtB = new Int32Array(c).fill(-1); this.cd = new Uint8Array(c); this.face = new Int32Array(c); this.auto = new Uint8Array(c); this.amove = new Uint8Array(c); this.mvx = new Int32Array(c); this.mvz = new Int32Array(c);
   }
-  init(id: number, type: number) { this.hp[id] = HP[type]; this.alive[id] = 1; this.tgt[id] = -1; this.tgtB[id] = -1; this.cd[id] = 0; }
+  init(id: number, type: number) { this.hp[id] = Math.round(HP[type] * FOLK[this.sim.folk[this.sim.team[id]] ?? 0].hp[type] / 100); this.alive[id] = 1; this.tgt[id] = -1; this.tgtB[id] = -1; this.cd[id] = 0; }
   drop(i: number) { this.tgt[i] = -1; this.tgtB[i] = -1; this.auto[i] = 0; }
   amoveTo(ids: number[], x: number, z: number) { for (const i of ids) if (i >= 0 && i < this.sim.count && this.sim.type[i] !== 0) { this.amove[i] = 1; this.mvx[i] = Math.round(x * FX); this.mvz[i] = Math.round(z * FX); } }
   attack(ids: number[], unit: number, bld: number) {
@@ -71,7 +78,7 @@ export class Combat {
         this.face[i] = Math.round(Math.atan2(dx, dz) * 1000);
         if (d <= RANGE[T] + 0.45) {
           s.ord[i] = 0;
-          if (this.cd[i] === 0) { this.cd[i] = CD[T]; const dmg = DMG[T] + BONUS[T][s.type[t]]; this.hp[t] -= dmg; eco.events.push({ kind: 'shot', unit: i, node: t, text: RANGE[T] > 3 ? 'r' : 'm' }); if (this.hp[t] <= 0) this.kill(t, i); else if (s.type[t] !== 0 && this.tgt[t] < 0 && this.tgtB[t] < 0 && s.ord[t] === 0) { this.tgt[t] = i; this.auto[t] = 1; } }
+          if (this.cd[i] === 0) { this.cd[i] = CD[T]; const dmg = Math.round(DMG[T] * FOLK[s.folk[s.team[i]]].dmg[T] / 100) + BONUS[T][s.type[t]]; this.hp[t] -= dmg; eco.events.push({ kind: 'shot', unit: i, node: t, text: RANGE[T] > 3 ? 'r' : 'm' }); if (this.hp[t] <= 0) this.kill(t, i); else if (s.type[t] !== 0 && this.tgt[t] < 0 && this.tgtB[t] < 0 && s.ord[t] === 0) { this.tgt[t] = i; this.auto[t] = 1; } }
         } else if (this.auto[i] && d > SIGHT[T] + 5) { this.drop(i); if (s.ord[i] === 2) s.ord[i] = 0; }
         else { s.ord[i] = 2; s.tx[i] = tx; s.tz[i] = tz; }
       } else if (tb >= 0) {

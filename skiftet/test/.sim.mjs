@@ -355,6 +355,12 @@ var SIGHT = [8, 9, 11, 11, 10];
 var BONUS = [[0, 0, 0, 0, 0], [0, 0, 0, 6, 0], [0, 5, 0, 0, 0], [0, 0, 4, 0, 0], [0, 0, 0, 0, 0]];
 var BHP = [1500, 250, 350, 150, 800, 600];
 var BUILD_DIV = 2;
+var FOLK = [
+  { name: "Havsfolket", info: "J\xE4mnt och f\xF6rl\xE5tande.", hp: [100, 100, 100, 100, 100], dmg: [100, 100, 100, 100, 100], gather: [100, 100, 100] },
+  { name: "Skogsfolket", info: "Virke 25 % snabbare, kastare 20 % mer skada.", hp: [100, 100, 100, 100, 100], dmg: [100, 100, 120, 100, 100], gather: [100, 125, 100] },
+  { name: "Bergsfolket", info: "Malm 25 % snabbare, h\xE5llare 25 % t\xE5ligare.", hp: [100, 125, 100, 100, 110], dmg: [100, 100, 100, 100, 100], gather: [100, 100, 125] },
+  { name: "Strandfolket", info: "Mat 25 % snabbare, l\xF6pare 20 % t\xE5ligare och mer skada.", hp: [100, 100, 100, 120, 100], dmg: [100, 100, 100, 120, 100], gather: [125, 100, 100] }
+];
 var Combat = class {
   constructor(sim) {
     this.sim = sim;
@@ -372,7 +378,7 @@ var Combat = class {
     this.mvz = new Int32Array(c);
   }
   init(id, type) {
-    this.hp[id] = HP[type];
+    this.hp[id] = Math.round(HP[type] * FOLK[this.sim.folk[this.sim.team[id]] ?? 0].hp[type] / 100);
     this.alive[id] = 1;
     this.tgt[id] = -1;
     this.tgtB[id] = -1;
@@ -489,7 +495,7 @@ var Combat = class {
           s.ord[i] = 0;
           if (this.cd[i] === 0) {
             this.cd[i] = CD[T];
-            const dmg = DMG[T] + BONUS[T][s.type[t]];
+            const dmg = Math.round(DMG[T] * FOLK[s.folk[s.team[i]]].dmg[T] / 100) + BONUS[T][s.type[t]];
             this.hp[t] -= dmg;
             eco.events.push({ kind: "shot", unit: i, node: t, text: RANGE[T] > 3 ? "r" : "m" });
             if (this.hp[t] <= 0) this.kill(t, i);
@@ -890,7 +896,7 @@ var Eco = class {
           else this.job[i] = 1;
           continue;
         }
-        if (++this.jtimer[i] >= GT[n.type]) {
+        if (++this.jtimer[i] * FOLK[this.sim.folk[this.sim.team[i]]].gather[n.type === NT_FIELD ? 0 : n.type] >= GT[n.type] * 100) {
           this.jtimer[i] = 0;
           this.carry[i]++;
           this.ctype[i] = n.type === NT_FIELD ? NT_MAT : n.type;
@@ -1168,7 +1174,9 @@ function emptyGrid(n) {
 }
 
 // src/sim/skifte.ts
-var SHIFT_COST = [[350, 250, 0], [600, 0, 400]];
+var SHIFT_COST = [[350, 250, 0], [600, 0, 400], [900, 500, 500], [1200, 800, 700]];
+var MAXL = 4;
+var ROMAN = ["I", "II", "III", "IV"];
 var WARN_TICKS = 20 * 60;
 var FOLLOW_TICKS = 20 * 50;
 var EFTERSKEN = 20 * 90;
@@ -1200,9 +1208,9 @@ var Skifte = class {
   }
   cost(team) {
     const lv = this.level[team];
-    if (lv >= 2) return null;
+    if (lv >= MAXL) return null;
     if (lv === this.stage) {
-      if (this.pending || this.stage >= 2) return null;
+      if (this.pending || this.stage >= MAXL) return null;
       return SHIFT_COST[this.stage];
     }
     const c = SHIFT_COST[lv];
@@ -1210,7 +1218,7 @@ var Skifte = class {
     return half ? c.map((v) => v >> 1) : c;
   }
   isLeader(team) {
-    return this.level[team] === this.stage && this.stage < 2 && !this.pending;
+    return this.level[team] === this.stage && this.stage < MAXL && !this.pending;
   }
   start(team, variant) {
     const e = this.sim.eco;
@@ -1250,7 +1258,7 @@ var Skifte = class {
     const s = this.sim, g = s.grid, n = g.n, e = s.eco;
     const old = this.water;
     const base = this.base;
-    const newSea = this.sea + SEA_DELTA[variant];
+    const newSea = Math.max(-2.6, Math.min(3.2, this.sea + SEA_DELTA[variant]));
     const nw = new Uint8Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) nw[j * n + i] = isWaterAt(g.ox + i + 0.5, g.oz + j + 0.5, newSea) ? 1 : 0;
     const covered = (cx, cz) => {
@@ -1360,6 +1368,8 @@ var Sim = class {
     this.ais = [];
     this.winner = -1;
     this.endTick = 0;
+    /** Folk per lag: 0 Havsfolket (jämnt), 1 Skogsfolket, 2 Bergsfolket, 3 Strandfolket. */
+    this.folk = [0, 0];
     this.reason = "";
     const grid = { n: gridIn.n, ox: gridIn.ox, oz: gridIn.oz, blocked: gridIn.blocked.slice() };
     this.grid = grid;
@@ -1455,9 +1465,9 @@ var Sim = class {
     const id = this.count++;
     this.x[id] = this.px[id] = Math.round(wx * FX);
     this.z[id] = this.pz[id] = Math.round(wz * FX);
-    this.combat.init(id, type);
     this.type[id] = type;
     this.team[id] = team;
+    this.combat.init(id, type);
     this.ord[id] = 0;
     this.flowId[id] = -1;
     this.vx[id] = this.vz[id] = 0;
@@ -1854,6 +1864,7 @@ var Sim = class {
       h ^= v >> 24 & 255;
       h = Math.imul(h, 16777619);
     };
+    mix(this.folk[0] * 4 + this.folk[1]);
     mix(this.tick);
     mix(this.count);
     mix(this.winner);
@@ -1950,13 +1961,13 @@ var Ai = class {
       else this.saving = true;
       return;
     }
-    const when = sk.stage === 0 ? 20 * 60 * 4.5 : 20 * 60 * 9;
+    const when = 20 * 60 * [4.5, 9, 14, 19][sk.stage];
     if (s.tick < when) return;
     if (!afford) {
       this.saving = true;
       return;
     }
-    this.cmd({ type: "shift", ids: [], kind: sk.stage === 0 ? this.persona() : 1 - (sk.variants[0] ?? 0) });
+    this.cmd({ type: "shift", ids: [], kind: sk.stage === 0 ? this.persona() : 1 - (sk.variants[sk.stage - 1] ?? 0) });
   }
   cmd(c) {
     this.sim.command({ ...c, ai: true, team: this.team });
@@ -2139,11 +2150,13 @@ export {
   ENEMY_SITE,
   Eco,
   FIELD_SLOTS,
+  FOLK,
   FOLLOW_TICKS,
   FX,
   GRID_N,
   HP,
   LEVELS,
+  MAXL,
   NT_FIELD,
   NT_MAT,
   NT_ORE,
@@ -2154,6 +2167,7 @@ export {
   POP_MAX,
   RANGE,
   RES,
+  ROMAN,
   SEA_DELTA,
   SHIFT_COST,
   SIGHT,

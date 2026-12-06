@@ -189,8 +189,8 @@ if (qp === 'low' || qp === 'med' || qp === 'high') { auto = false; setQuality(qp
 setHour(startHour);
 resize();
 rc.introOn = qs.get('intro') !== '0';
-if (qs.get('start')) view.start(parseInt(qs.get('ai') ?? '1', 10), parseInt(qs.get('p') ?? '0', 10));
-document.querySelectorAll('#menu [data-lv]').forEach(b => (b as HTMLElement).onclick = () => view.start(parseInt((b as HTMLElement).dataset.lv!, 10), parseInt(($('persona') as HTMLSelectElement).value, 10)));
+if (qs.get('start')) view.start(parseInt(qs.get('ai') ?? '1', 10), parseInt(qs.get('p') ?? '0', 10), parseInt(qs.get('f') ?? '0', 10), parseInt(qs.get('of') ?? '-1', 10));
+document.querySelectorAll('#menu [data-lv]').forEach(b => (b as HTMLElement).onclick = () => view.start(parseInt((b as HTMLElement).dataset.lv!, 10), parseInt(($('persona') as HTMLSelectElement).value, 10), parseInt(($('folk') as HTMLSelectElement).value, 10)));
 $('newmap').onclick = () => { const sd = Math.floor(Math.random() * 90000) + 10; location.href = location.pathname + '?seed=' + sd; };
 $('seedtxt').textContent = 'Karta ' + mapSeed;
 const savebtn = $('savebtn'); savebtn.onclick = () => { view.save(); view.ecoV.toast('Partiet sparat'); };
@@ -198,7 +198,7 @@ $('loadbtn').onclick = () => { if (SimView.hasSave()) location.href = location.p
 if (qs.get('load')) view.load();
 if (SimView.hasSave()) { const b = $('contbtn'); b.style.display = 'inline-block'; b.onclick = () => view.load(); }
 $('tipx').onclick = () => { (view as any).tipOff = true; $('tip2').style.display = 'none'; };
-$('again').onclick = () => { location.href = location.pathname + '?start=1&ai=' + view.level + '&p=' + view.persona + '&seed=' + mapSeed; };
+$('again').onclick = () => { location.href = location.pathname + '?start=1&ai=' + view.level + '&p=' + view.persona + '&f=' + view.folks[0] + '&of=' + view.folks[1] + '&seed=' + mapSeed + (view.camp >= 0 ? '&camp=' + view.camp : ''); };
 if (qs.get('stress')) { stressPos = view.stress(parseInt(qs.get('stress')!, 10)); }
 if (qs.get('cam')) { const [x, z, d, y] = qs.get('cam')!.split(',').map(Number); rc.target.set(x, 2.5, z); (rc as any).tT.set(x, 2.5, z); rc.dist = (rc as any).tDist = d; if (y !== undefined) rc.yaw = (rc as any).tYaw = y; rc.introOn = false; }
 setTimeout(() => { $('loading').style.opacity = '0'; setTimeout(() => $('loading').remove(), 900); }, 400);
@@ -220,10 +220,18 @@ applyVol();
 const pm = $('pausemenu');
 function setPause(on: boolean) { view.paused = on; pm.style.display = on ? 'flex' : 'none'; }
 (window as any).__setPause = setPause;
-const restart = () => { if (confirm('Starta om partiet från början? Ej sparade framsteg går förlorade.')) location.href = location.pathname + '?start=1&ai=' + view.level + '&p=' + view.persona + '&seed=' + mapSeed; };
+const restart = () => { if (confirm('Starta om partiet från början? Ej sparade framsteg går förlorade.')) location.href = location.pathname + '?start=1&ai=' + view.level + '&p=' + view.persona + '&f=' + view.folks[0] + '&of=' + view.folks[1] + '&seed=' + mapSeed + (view.camp >= 0 ? '&camp=' + view.camp : ''); };
 const newGame = () => { if (confirm('Avsluta partiet och gå till startmenyn? Spara först om du vill fortsätta senare.')) location.href = location.pathname + '?seed=' + mapSeed; };
 $('pm-resume').onclick = () => setPause(false); $('pm-restart').onclick = restart; $('pm-new').onclick = newGame;
 $('pm-save').onclick = () => { view.save(); view.ecoV.toast('Partiet sparat'); };
 $('restartbtn').onclick = restart; $('newbtn').onclick = newGame;
 addEventListener('keydown', e => { if (e.code === 'KeyP' && view.started && view.sim.winner < 0) setPause(view.paused); });
 $('tomenu').onclick = () => { location.href = location.pathname + '?seed=' + mapSeed; };
+
+// kampanj: fem uppdrag, nästa låses upp när förra vunnits
+{
+  const done = SimView.campDone(); const box = $('camp'); box.innerHTML = '<div style="font-size:13px;opacity:.8;margin-bottom:4px">Kampanj</div>' + SimView.CAMP.map((m, i) => `<button data-c="${i}" ${i > done ? 'disabled style="opacity:.4"' : ''} style="margin:2px">${i + 1}. ${m.name}</button>`).join('');
+  box.querySelectorAll('button').forEach(b => (b as HTMLElement).onclick = () => { const i = parseInt((b as HTMLElement).dataset.c!, 10); if (i > done) return; const m = SimView.CAMP[i]; location.href = location.pathname + `?start=1&ai=${m.level}&p=${m.persona}&f=${m.folk}&of=${m.opp}&seed=${m.seed}&camp=${i}`; });
+  const ci = parseInt(qs.get('camp') ?? '-1', 10); if (ci >= 0 && view.started) { view.camp = ci; view.ecoV.toast(`Uppdrag ${ci + 1}: ${SimView.CAMP[ci].name}. ${SimView.CAMP[ci].text}`); }
+  $('nextm').onclick = () => { const i = view.camp + 1; const m = SimView.CAMP[i]; location.href = location.pathname + `?start=1&ai=${m.level}&p=${m.persona}&f=${m.folk}&of=${m.opp}&seed=${m.seed}&camp=${i}`; };
+}

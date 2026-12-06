@@ -2,7 +2,7 @@ import type { Sim } from './sim';
 import { FX } from './sim';
 import { genScatter } from '../scatter';
 import { PLACES, FOOT, ENEMY_SITE } from '../world';
-import { BHP } from './combat';
+import { BHP, FOLK } from './combat';
 
 /** Ekonomilagret: resurser, fyndigheter, byggnader, arbetarnas jobb och träningskö. Rent heltal i tillstånd, deterministiskt. */
 export const RES = ['Mat', 'Virke', 'Malm'] as const;
@@ -179,7 +179,7 @@ export class Eco {
       } else if (j === 2) {
         const n = this.nodes[this.jnode[i]];
         if (!n || !n.alive) { if (this.carry[i]) this.toDrop(i); else this.job[i] = 1; continue; }
-        if (++this.jtimer[i] >= GT[n.type]) {
+        if (++this.jtimer[i] * FOLK[this.sim.folk[this.sim.team[i]]].gather[n.type === NT_FIELD ? 0 : n.type] >= GT[n.type] * 100) {
           this.jtimer[i] = 0; this.carry[i]++; this.ctype[i] = n.type === NT_FIELD ? NT_MAT : n.type;
           if (n.type !== NT_FIELD && --n.amt <= 0) { n.alive = false; this.events.push({ kind: 'depleted', node: this.jnode[i] }); }
           if (this.carry[i] >= CARRY) this.toDrop(i);

@@ -5,7 +5,7 @@ import { heightAt, FOOT } from './world';
 import { RES, BK, BNAME, BCOST, BSIZE, BTIME, TRAINS, UCOST, UTIME, RNode } from './sim/eco';
 import type { SimView } from './view';
 import { sfx } from './audio';
-import { VARIANT } from './sim/skifte';
+import { VARIANT, MAXL, ROMAN } from './sim/skifte';
 
 const UNAME = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding'];
 const $ = (id: string) => document.getElementById(id)!;
@@ -99,7 +99,7 @@ export class EcoView {
   private shiftEvent(e: { text?: string; node?: number; bld?: number; unit?: number }) {
     const sk = this.v.sim.skifte; const nm = VARIANT[e.node ?? 0];
     if (e.text === 'warn') sfx.horn(); if (e.text === 'done') { sfx.shift(); this.v.shiftShow(e.node ?? 0); }
-    if (e.text === 'warn') this.toast(`Skifte ${(e.bld ?? 0) + 1} nalkas: ${nm}`);
+    if (e.text === 'warn') this.toast(`Skifte ${ROMAN[e.bld ?? 0]} nalkas: ${nm}`);
     else if (e.text === 'done') { this.toast(`Skiftet kom: ${nm}. Kartan har ändrats`); }
     else if (e.text === 'follow' && e.unit === 0) this.toast('Du har lärt dig Skiftet');
     void sk;
@@ -107,13 +107,13 @@ export class EcoView {
   private skHud() {
     const sim = this.v.sim, sk = sim.skifte, eco = sim.eco; const btn = $('skbtn'), ban = $('skban'), pop = $('skpop');
     const cost = sk.cost(0); const fmt = (c: number[]) => ['Mat', 'Virke', 'Malm'].map((n, i) => c[i] ? `${c[i]} ${n}` : '').filter(Boolean).join(' + ');
-    const lead = sk.level[0] === sk.stage && !sk.pending && sk.stage < 2; const fol = sk.level[0] < sk.stage && sk.follow[0] < 0;
+    const lead = sk.level[0] === sk.stage && !sk.pending && sk.stage < MAXL; const fol = sk.level[0] < sk.stage && sk.follow[0] < 0;
     if (sk.pending) { const sec = Math.max(0, Math.ceil((sk.pending.at - sim.tick) / 20)); ban.style.display = 'block'; ban.innerHTML = `<b>Skiftet kommer: ${VARIANT[sk.pending.variant]}</b> om ${sec} s<br><small>${sk.pending.variant ? 'Havet drar sig tillbaka. Strandnära byggnader står kvar, ny malm visar sig.' : 'Havet stiger. Byggnader nära stranden rasar, ny vass växer på vattnet.'}</small>`; }
     else if (sk.follow[0] >= 0) { ban.style.display = 'block'; ban.textContent = `Du lär dig Skiftet: ${Math.max(0, Math.ceil((sk.follow[0] - sim.tick) / 20))} s`; }
     else ban.style.display = 'none';
     if (ban.style.display === 'block') pop.style.display = 'none';
-    btn.style.display = sk.level[0] >= 2 || (!lead && !fol && sk.follow[0] < 0 && !sk.pending) || sim.winner >= 0 ? 'none' : 'inline-block';
-    if (lead) { btn.textContent = `Skifte ${sk.stage + 1}`; btn.title = cost ? fmt(cost) : ''; btn.classList.add('go'); }
+    btn.style.display = sk.level[0] >= MAXL || (!lead && !fol && sk.follow[0] < 0 && !sk.pending) || sim.winner >= 0 ? 'none' : 'inline-block';
+    if (lead) { btn.textContent = `Skifte ${ROMAN[sk.stage]}`; btn.title = cost ? fmt(cost) : ''; btn.classList.add('go'); }
     else if (fol) { const left = Math.max(0, Math.ceil((1800 - (sim.tick - sk.lastDone)) / 20)); btn.textContent = left > 0 ? `Eftersken: halv kostnad ${left} s` : 'Lär Skiftet'; btn.title = cost ? fmt(cost) : ''; btn.classList.toggle('go', left > 0); }
     else btn.style.display = 'none';
     if (!lead && !fol) pop.style.display = 'none';

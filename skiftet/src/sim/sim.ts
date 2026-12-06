@@ -32,6 +32,8 @@ export class Sim {
   stats = { flowBuilds: 0, flowMs: 0 };
   eco: Eco; combat: Combat; fog: Fog; skifte: Skifte; ais: { step(): void; team: number }[] = []; winner = -1; endTick = 0;
   grid: Grid;
+  /** Folk per lag: 0 Havsfolket (jämnt), 1 Skogsfolket, 2 Bergsfolket, 3 Strandfolket. */
+  folk = [0, 0];
   constructor(gridIn: Grid, cap = 1200) {
     const grid: Grid = { n: gridIn.n, ox: gridIn.ox, oz: gridIn.oz, blocked: gridIn.blocked.slice() }; this.grid = grid;   // simen äger sin egen kopia, byggnader ändrar den
     this.cap = cap; const n = grid.n; this.eco = new Eco(this); this.combat = new Combat(this); this.fog = new Fog(this); this.skifte = new Skifte(this);
@@ -76,7 +78,7 @@ export class Sim {
     if (this.count >= this.cap) return -1;
     const id = this.count++;
     this.x[id] = this.px[id] = Math.round(wx * FX); this.z[id] = this.pz[id] = Math.round(wz * FX);
-    this.combat.init(id, type); this.type[id] = type; this.team[id] = team; this.ord[id] = 0; this.flowId[id] = -1; this.vx[id] = this.vz[id] = 0;
+    this.type[id] = type; this.team[id] = team; this.combat.init(id, type); this.ord[id] = 0; this.flowId[id] = -1; this.vx[id] = this.vz[id] = 0;
     return id;
   }
   wx(id: number) { return this.x[id] / FX; }
@@ -270,7 +272,7 @@ export class Sim {
   hash(): number {
     let h = 0x811c9dc5;
     const mix = (v: number) => { h ^= v & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 8) & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 16) & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 24) & 0xff; h = Math.imul(h, 16777619); };
-    mix(this.tick); mix(this.count); mix(this.winner); this.eco.hash(mix); this.combat.hash(mix); this.fog.hash(mix); this.skifte.hash(mix);
+    mix(this.folk[0] * 4 + this.folk[1]); mix(this.tick); mix(this.count); mix(this.winner); this.eco.hash(mix); this.combat.hash(mix); this.fog.hash(mix); this.skifte.hash(mix);
     for (let i = 0; i < this.count; i++) { mix(this.x[i]); mix(this.z[i]); mix(this.ord[i]); mix(this.tx[i]); mix(this.tz[i]); }
     return h >>> 0;
   }
