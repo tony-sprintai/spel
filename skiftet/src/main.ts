@@ -50,29 +50,7 @@ const sailing = mkShip();
 
 // --- liv i världen
 const crowd = new Crowd(scene, 120);
-const view = new SimView(scene, rc, canvas);
-const hub = place('hearth');
-const store = place('store');
-const rr = (a: number, b: number) => a + Math.random() * (b - a);
-function worker(route: Agent['route'], x: number, z: number, speed = 1.25) { return crowd.add({ type: 'worker', team: 'A', x, z, yaw: 0, mode: 'walk', speed, route, loop: true }); }
-const storeDoor = { x: store.x + 0.6, z: store.z + 5.0 };
-const f1 = place('field1'), f2 = place('field2');
-for (let i = 0; i < 7; i++) {
-  const f = i % 2 ? f2 : f1;
-  const pts = Array.from({ length: 3 }, () => ({ x: f.x + rr(-3.2, 3.2), z: f.z + rr(-2.5, 2.5), wait: rr(5, 9), mode: 'work' as const }));
-  worker([pts[0], { x: storeDoor.x + rr(-1, 1), z: storeDoor.z, wait: 1.2, mode: 'idle' }, pts[1], pts[2], { x: hub.x + rr(-1, 1), z: hub.z + 7.8, wait: 1.5, mode: 'idle' }], f.x + rr(-5, 5), f.z + rr(5, 8));
-}
-const woodTrees = treePositions.filter(t => { const d = Math.hypot(t.x - hub.x, t.z - hub.z); return d > 16 && d < 40 && heightAt(t.x, t.z) > 1.5; });
-for (let i = 0; i < 6 && woodTrees.length; i++) {
-  const t = woodTrees[Math.floor(Math.random() * woodTrees.length)];
-  const dx = hub.x - t.x, dz = hub.z - t.z, dl = Math.hypot(dx, dz);
-  const tp = { x: t.x + dx / dl * 1.6, z: t.z + dz / dl * 1.6, wait: rr(6, 10), mode: 'work' as const, face: Math.atan2(-dx, -dz) };
-  worker([tp, { x: hub.x + rr(-4, 4), z: hub.z + 7.6, wait: 1.2, mode: 'idle' }], hub.x + rr(-3, 3), hub.z + 8);
-}
-const stroll = [[-8, -2], [-12, 8], [-4, 12], [6, 14], [10, 4], [-16, -8]] as [number, number][];
-for (let i = 0; i < 5; i++) { const o = i * 2; const rt = [0, 1, 2].map(k => { const [x, z] = stroll[(o + k * 2) % stroll.length]; return { x: x + rr(-1, 1), z: z + rr(-1, 1), wait: rr(1.5, 4), mode: 'idle' as const }; }); worker(rt, rt[0].x, rt[0].z, 1.05); }
-for (const [x, z, yw] of [[8, 14.3, 0.3], [11, 14.2, -0.3], [12.5, 10.5, -1.1]] as number[][]) crowd.add({ type: 'worker', team: 'A', x, z, yaw: yw, mode: 'idle', speed: 1, loop: false, route: [] });
-
+const view = new SimView(scene, rc, canvas, bld.objects, propsRes.hide);
 let stressPos: { cx: number; cz: number } | null = null;
 
 // --- kvalitet

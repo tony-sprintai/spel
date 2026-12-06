@@ -1,0 +1,217 @@
+import * as THREE from 'three';
+import { house, store, field, barracks, buildingMaterial } from './buildings';
+import { Builder, mat, ico, cone } from './geom';
+import { heightAt, FOOT } from './world';
+import { RES, BK, BNAME, BCOST, BSIZE, BTIME, TRAINS, UCOST, UTIME, RNode } from './sim/eco';
+import type { SimView } from './view';
+
+const UNAME = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding'];
+const $ = (id: string) => document.getElementById(id)!;
+const costTxt = (c: number[]) => c.map((v, k) => v ? `${v} ${RES[k]}` : '').filter(Boolean).join(' · ') || 'gratis';
+const HOT: Record<string, number> = { KeyH: BK.house, KeyL: BK.store, KeyG: BK.field, KeyK: BK.barracks };
+
+/** Ekonomins delar av bilden: byggnader som växer, fyndigheter, resursrad, byggmeny, träningsknappar. */
+export class EcoView {
+  meshes: (THREE.Object3D | null)[] = []; nStatic: number; selBld = -1; placing = 0; shiftKeep = false;
+  private ghost: THREE.Mesh | null = null; private ghostGeo: Record<number, THREE.BufferGeometry> = {}; private ghostPos = { x: 0, z: 0, ok: false };
+  private matA = buildingMaterial('A'); private matB = buildingMaterial('B'); private ray = new THREE.Raycaster(); private houseN = 3;
+  private berries: THREE.InstancedMesh; private ores: THREE.InstancedMesh; private berryIdx = new Map<number, number>(); private oreIdx = new Map<number, number>();
+  private sig = ''; private sigT = 0; private lastNodeTip = -1; private toastT = 0; private mouse = { x: 0, y: 0 };
+  private collapse = new Map<number, number>(); private statics: THREE.Object3D[]; private outline: THREE.LineLoop;
+  constructor(private v: SimView, private scene: THREE.Scene, staticByName: Record<string, THREE.Object3D>, private hideProp: (k: string, i: number) => void) {
+    const eco = v.sim.eco; this.nStatic = FOOT.length + 2;
+    this.statics = FOOT.map(f => staticByName[f.id]); this.meshes = this.statics.slice();
+    // bär på buskarna och malmkristaller på de stora stenarna
+    const bg = new Builder(); for (let k = 0; k < 6; k++) { const a = k * 1.05; bg.add(ico(0.1, 1), mat(Math.cos(a) * 0.36, 0.55 + (k % 2) * 0.22, Math.sin(a) * 0.36), 0xffffff, {}); }
+    const bgeo = bg.build();
+    const nb = eco.nodes.filter(n => n.kind === 'bus').length, no = eco.nodes.filter(n => n.kind === 'ore').length;
+    this.berries = new THREE.InstancedMesh(bgeo, new THREE.MeshStandardMaterial({ color: 0xc8283c, roughness: 0.5, emissive: 0x3a0610 }), Math.max(1, nb));
+    const og = new Builder(); for (let k = 0; k < 5; k++) { const a = k * 1.3; og.add(cone(0.34, 1.3 + (k % 3) * 0.35, 5), mat(Math.cos(a) * 0.7, 0.2, Math.sin(a) * 0.7, 1, 1, 1, 0.15 * k, a, 0.2), 0xffffff, {}); }
+    this.ores = new THREE.InstancedMesh(og.build(), new THREE.MeshStandardMaterial({ color: 0x4fd1b0, roughness: 0.3, metalness: 0.2, emissive: 0x0c4a3c, flatShading: true }), Math.max(1, no));
+    const d = new THREE.Object3D(); let bi = 0, oi = 0;
+    eco.nodes.forEach((n, k) => {
+      if (n.kind === 'bus') { d.position.set(n.x, heightAt(n.x, n.z), n.z); d.scale.setScalar(1.15); d.rotation.set(0, k, 0); d.updateMatrix(); this.berries.setMatrixAt(bi, d.matrix); this.berryIdx.set(k, bi++); }
+      else if (n.kind === 'ore') { d.position.set(n.x, heightAt(n.x, n.z) + 0.1, n.z); d.scale.setScalar(Math.max(0.8, n.reach * 0.3)); d.rotation.set(0, k * 2, 0); d.updateMatrix(); this.ores.setMatrixAt(oi, d.matrix); this.oreIdx.set(k, oi++); }
+    });
+    this.berries.count = bi; this.ores.count = oi; for (const m of [this.berries, this.ores]) { m.frustumCulled = false; m.castShadow = true; m.instanceMatrix.needsUpdate = true; scene.add(m); }
+    this.outline = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3)), new THREE.LineBasicMaterial({ color: 0xf0d27a, depthTest: false, transparent: true }));
+    this.outline.renderOrder = 9; this.outline.frustumCulled = false; this.outline.visible = false; scene.add(this.outline);
+    this.bindUI();
+  }
+
+  private geoFor(kind: number, k = 0) {
+    if (kind === BK.house) return house(k, 'A'); if (kind === BK.store) return store(); if (kind === BK.field) return field(k); return barracks('A');
+  }
+  private groundH(x: number, z: number, hw: number, hd: number) { return Math.max(heightAt(x, z), heightAt(x - hw, z - hd), heightAt(x + hw, z - hd), heightAt(x - hw, z + hd), heightAt(x + hw, z + hd)); }
+
+  update(dt: number) {
+    const eco = this.v.sim.eco;
+    // nya byggnader och byggnadsframsteg
+    for (const b of eco.buildings) {
+      if (b.id < this.nStatic) continue;
+      let m = this.meshes[b.id];
+      if (!m) {
+        const g = this.geoFor(b.kind, this.houseN++ % 5 + (b.id % 5)); const mesh = new THREE.Mesh(g, b.team ? this.matB : this.matA); mesh.castShadow = true; mesh.receiveShadow = true;
+        mesh.position.set(b.x, this.groundH(b.x, b.z, b.hw, b.hd) - (b.kind === BK.field ? 0.02 : 0.1), b.z); if (b.kind === BK.field) mesh.scale.set(0.62, 1, 0.62);
+        this.scene.add(mesh); this.meshes[b.id] = m = mesh;
+      }
+      if (b.dead) continue; const f = b.done ? 1 : 0.12 + 0.88 * b.prog / b.total;
+      if (b.kind !== BK.field) m.scale.y = f; else m.scale.y = 0.2 + 0.8 * f;
+    }
+    for (const b of eco.buildings) {
+      const m = this.meshes[b.id]; if (!m) continue;
+      if (b.dead) { const t = (this.collapse.get(b.id) ?? 0) + dt; this.collapse.set(b.id, t); m.scale.y = Math.max(0.01, 1 - t * 1.3); m.visible = t < 0.9; }
+      else if (b.team !== 0) m.visible = this.v.sim.fog.at(0, b.x, b.z) > 0;
+    }
+    // sluttömda fyndigheter
+    for (const e of eco.events.splice(0)) {
+      if (e.kind === 'msg') this.toast(e.text!);
+      else if (e.kind === 'depleted') { const n = eco.nodes[e.node!]; this.nodeGone(e.node!, n); }
+      else if (e.kind === 'built') { const b = eco.buildings[e.bld!]; if (b.team === 0 && b.id >= this.nStatic) this.toast(BNAME[b.kind] + ' klar'); }
+    }
+    this.toastT -= dt; if (this.toastT < 0) $('toast').style.opacity = '0';
+    this.sigT -= dt;
+    this.updateGhost();
+    const sb = this.selBld >= 0 ? eco.buildings[this.selBld] : null; this.outline.visible = !!sb;
+    if (sb) {
+      const pos = (this.outline.geometry.attributes.position as THREE.BufferAttribute); const m = 0.5;
+      [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sz], k) => { const lx = sx * (sb.hw + m), lz = sz * (sb.hd + m) + sb.cz; const x = sb.x + lx * sb.c + lz * sb.s, z = sb.z - lx * sb.s + lz * sb.c; pos.setXYZ(k, x, heightAt(x, z) + 0.25, z); });
+      pos.needsUpdate = true;
+    }
+    this.refresh(false);
+  }
+  private nodeGone(k: number, n: RNode) {
+    if (n.kind === 'bus') { this.hideProp('bus', n.idx); const i = this.berryIdx.get(k); if (i !== undefined) { this.berries.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); this.berries.instanceMatrix.needsUpdate = true; } }
+    else if (n.kind === 'ore') { const i = this.oreIdx.get(k); if (i !== undefined) { this.ores.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); this.ores.instanceMatrix.needsUpdate = true; } }
+    else if (n.kind !== 'field') this.hideProp(n.kind, n.idx);
+  }
+  toast(t: string) { const el = $('toast'); el.textContent = t; el.style.opacity = '1'; this.toastT = 2.6; }
+
+  // --- plockning
+  nodeAt(px: number, py: number, maxPx = 30): number {
+    const eco = this.v.sim.eco; const v = new THREE.Vector3(); let best = -1, bd = maxPx;
+    for (let k = 0; k < eco.nodes.length; k++) {
+      const n = eco.nodes[k]; if (!n.alive) continue;
+      const hgt = n.kind === 'field' ? 0.2 : n.type === 1 ? 1.6 : n.type === 2 ? 0.9 : 0.5;
+      v.set(n.x, heightAt(n.x, n.z) + hgt, n.z).project(this.v.rc.cam); if (v.z > 1) continue;
+      const d = Math.hypot((v.x * 0.5 + 0.5) * innerWidth - px, (-v.y * 0.5 + 0.5) * innerHeight - py); if (d < bd) { bd = d; best = k; }
+    }
+    return best;
+  }
+  buildingAt(px: number, py: number): number {
+    const eco = this.v.sim.eco; this.ray.setFromCamera(new THREE.Vector2((px / innerWidth) * 2 - 1, -(py / innerHeight) * 2 + 1), this.v.rc.cam);
+    let best = -1, bd = 1e9;
+    for (const b of eco.buildings) { const m = this.meshes[b.id]; if (!m || b.kind === BK.field && false) continue; if (b.kind === BK.tower) continue; const h = this.ray.intersectObject(m, false); if (h.length && h[0].distance < bd) { bd = h[0].distance; best = b.id; } }
+    return best;
+  }
+  selectBld(i: number) { this.selBld = i; this.refresh(true); }
+
+  // --- placering
+  startPlace(kind: number) {
+    this.cancelPlace(); const ws = [...this.v.selected].filter(i => this.v.sim.type[i] === 0); if (!ws.length) return;
+    this.placing = kind; const g = new THREE.Mesh(this.geoFor(kind, 1), new THREE.MeshBasicMaterial({ color: 0x66ff88, transparent: true, opacity: 0.45, depthWrite: false }));
+    if (kind === BK.field) g.scale.set(0.62, 1, 0.62);
+    g.renderOrder = 6; this.scene.add(g); this.ghost = g; this.v.canvas.style.cursor = 'copy';
+  }
+  cancelPlace() { if (this.ghost) { this.scene.remove(this.ghost); (this.ghost.material as THREE.Material).dispose(); this.ghost = null; } this.placing = 0; this.v.canvas.style.cursor = ''; }
+  private updateGhost() {
+    if (!this.ghost) return; const g = this.v.rc.groundAt(new THREE.Vector2((this.mouse.x / innerWidth) * 2 - 1, -(this.mouse.y / innerHeight) * 2 + 1)); if (!g) return;
+    const [hw, hd] = BSIZE[this.placing]; const x = Math.round(g.x * 2) / 2, z = Math.round(g.z * 2) / 2;
+    const why = this.v.sim.eco.canPlace(this.placing, x, z, 0); this.ghostPos = { x, z, ok: !why };
+    this.ghost.position.set(x, this.groundH(x, z, hw, hd) + 0.05, z); (this.ghost.material as THREE.MeshBasicMaterial).color.setHex(why ? 0xff5544 : 0x66ff88);
+  }
+  tryPlace(): boolean {
+    if (!this.placing) return false;
+    if (!this.ghostPos.ok) { this.toast('Här går det inte att bygga'); return true; }
+    const ws = [...this.v.selected].filter(i => this.v.sim.type[i] === 0).sort((a, b) => a - b);
+    this.v.sim.command({ type: 'build', ids: ws, kind: this.placing, x: this.ghostPos.x, z: this.ghostPos.z });
+    if (!this.shiftKeep) this.cancelPlace(); return true;
+  }
+
+  // --- högerklick
+  /** Returnerar true om kommandot togs hand om. */
+  context(px: number, py: number, gx: number, gz: number): boolean {
+    const v = this.v, sim = v.sim; const sel = [...v.selected];
+    if (this.placing) { this.cancelPlace(); return true; }
+    if (!sel.length && this.selBld >= 0) {
+      const b = sim.eco.buildings[this.selBld]; if (!b || !TRAINS[b.kind]?.length) return true;
+      const nk = this.nodeAt(px, py); sim.command({ type: 'rally', ids: [], bld: b.id, x: gx, z: gz, node: nk }); v.flash(nk >= 0 ? sim.eco.nodes[nk].x : gx, nk >= 0 ? sim.eco.nodes[nk].z : gz); return true;
+    }
+    const workers = sel.filter(i => sim.type[i] === 0); if (!workers.length) return false;
+    const bi = this.buildingAt(px, py);
+    if (bi >= 0) { const b = sim.eco.buildings[bi]; if (b.team === 0 && !b.done) { sim.command({ type: 'assist', ids: workers, bld: bi }); const others = sel.filter(i => sim.type[i] !== 0); if (others.length) sim.command({ type: 'move', ids: others, x: gx, z: gz }); return true; } }
+    const nk = this.nodeAt(px, py);
+    if (nk >= 0) { sim.command({ type: 'gather', ids: workers, node: nk }); const n = sim.eco.nodes[nk]; v.flash(n.x, n.z); const others = sel.filter(i => sim.type[i] !== 0); if (others.length) sim.command({ type: 'move', ids: others, x: gx, z: gz }); return true; }
+    return false;
+  }
+  hover(px: number, py: number) {
+    this.mouse.x = px; this.mouse.y = py; const tip = $('tip');
+    if (this.placing) { tip.style.display = 'none'; return; }
+    const k = this.nodeAt(px, py, 24);
+    if (k < 0) { tip.style.display = 'none'; this.v.canvas.style.cursor = ''; return; }
+    const n = this.v.sim.eco.nodes[k]; const nm = n.kind === 'bus' ? 'Bärbuske' : n.kind === 'ore' ? 'Malmåder' : n.kind === 'field' ? 'Åker' : 'Träd';
+    tip.style.display = 'block'; tip.style.left = px + 14 + 'px'; tip.style.top = py + 14 + 'px';
+    tip.textContent = n.kind === 'field' ? nm : `${nm} · ${n.amt} ${RES[Math.min(2, n.type)]} kvar`;
+    this.v.canvas.style.cursor = [...this.v.selected].some(i => this.v.sim.type[i] === 0) ? 'pointer' : '';
+  }
+
+  // --- gränssnitt
+  private bindUI() {
+    addEventListener('keydown', e => {
+      if ((e.target as HTMLElement).tagName === 'INPUT') return;
+      if (e.code === 'Escape') { this.cancelPlace(); }
+      if (e.code in HOT && [...this.v.selected].some(i => this.v.sim.type[i] === 0)) this.startPlace(HOT[e.code]);
+      if (e.code === 'KeyT' && this.selBld >= 0) { const b = this.v.sim.eco.buildings[this.selBld]; const t = TRAINS[b.kind]?.[0]; if (t !== undefined) this.v.sim.command({ type: 'train', ids: [], bld: b.id, utype: t }); }
+      if (e.code === 'Period') this.selectIdle();
+      this.shiftKeep = e.shiftKey;
+    });
+    addEventListener('keyup', e => { this.shiftKeep = e.shiftKey; });
+    $('selpanel').addEventListener('click', e => {
+      const t = (e.target as HTMLElement).closest('[data-a]') as HTMLElement | null; if (!t || (t as HTMLButtonElement).disabled) return;
+      const a = t.dataset.a!, n = +t.dataset.n!;
+      if (a === 'build') this.startPlace(n);
+      else if (a === 'train') this.v.sim.command({ type: 'train', ids: [], bld: this.selBld, utype: n });
+      else if (a === 'cancel') this.v.sim.command({ type: 'cancel', ids: [], bld: this.selBld, slot: n });
+    });
+    $('idle').addEventListener('click', () => this.selectIdle());
+  }
+  selectIdle() {
+    const ids = this.v.sim.eco.idleWorkers(0); if (!ids.length) { this.toast('Inga lediga arbetare'); return; }
+    this.v.setSelection(ids); this.selBld = -1; const o = this.v.centre(ids); if (o) this.v.rc.moveTo(o.x, o.z);
+  }
+  /** Bygger om panelen när något ändrats. */
+  refresh(force: boolean) {
+    const eco = this.v.sim.eco, sim = this.v.sim;
+    const idle = eco.idleWorkers(0).length, pop = eco.pop(0, false), cap = eco.popCap(0);
+    const rb = `<span class="r r0">${RES[0]} <b>${eco.res[0]}</b></span><span class="r r1">${RES[1]} <b>${eco.res[1]}</b></span><span class="r r2">${RES[2]} <b>${eco.res[2]}</b></span><span class="r rp ${pop >= cap ? 'full' : ''}">Folk <b>${pop}/${cap}</b></span>`;
+    if (rb !== this._rb) { $('resvals').innerHTML = rb; this._rb = rb; }
+    const idl = $('idle'); idl.textContent = `Lediga: ${idle}`; idl.classList.toggle('on', idle > 0);
+    if (this.v.selected.size && this.selBld >= 0) this.selBld = -1;
+    const b = this.selBld >= 0 ? eco.buildings[this.selBld] : null;
+    const hasW = [...this.v.selected].some(i => sim.type[i] === 0);
+    const sg = JSON.stringify([this.v.selSig(), this.selBld, b ? [b.prog * 20 / Math.max(1, b.total) | 0, b.queue, (b.timer / 20) | 0, b.done] : 0, hasW ? [eco.res[0] >> 4, eco.res[1] >> 3, eco.res[2] >> 3, this.placing] : 0, eco.res.slice(0, 3).map(r => r >= 0 ? 1 : 0), this.afford(b)]);
+    if (!force && sg === this.sig) return; this.sig = sg;
+    const el = $('selpanel');
+    if (b) {
+      let h = `<div class="tot">${BNAME[b.kind]}${b.team ? ' (fiende)' : ''}</div>`;
+      if (!b.done) h += `<div class="bar"><i style="width:${(100 * b.prog / b.total) | 0}%"></i></div><div class="sub">Byggs ${(100 * b.prog / b.total) | 0}%. Högerklicka med arbetare för att hjälpa till.</div>`;
+      else {
+        const opts = TRAINS[b.kind] ?? [];
+        if (opts.length) {
+          h += '<div class="btns">'; for (const u of opts) { const ok = this.canAfford(UCOST[u]); h += `<button data-a="train" data-n="${u}" ${ok ? '' : 'class="no"'}>${UNAME[u]}<small>${costTxt(UCOST[u])} · ${UTIME[u] / 20} s</small></button>`; } h += '</div>';
+          if (b.queue.length) { h += '<div class="chips">'; b.queue.forEach((u, i) => { h += `<span class="chip" data-a="cancel" data-n="${i}" title="Avbryt">${UNAME[u]}${i === 0 ? ' ' + Math.ceil(b.timer / 20) + ' s' : ''} ✕</span>`; }); h += '</div>'; }
+          h += '<div class="sub">Högerklicka för att välja samlingsplats. T tränar första enheten.</div>';
+        } else if (b.kind === BK.house) h += '<div class="sub">Ger +8 i folkgräns.</div>'; else if (b.kind === BK.store) h += '<div class="sub">Arbetare lämnar virke och malm här.</div>'; else if (b.kind === BK.field) h += '<div class="sub">Högst 5 arbetare, tar aldrig slut.</div>';
+      }
+      el.innerHTML = h; return;
+    }
+    this.v.renderUnitPanel(el, hasW ? this.buildMenu() : '');
+  }
+  private _rb = '';
+  private afford(b: any) { return [this.canAfford(BCOST[1]), this.canAfford(BCOST[2]), this.canAfford(BCOST[3]), this.canAfford(BCOST[4]), b ? [0, 1, 2, 3, 4].map(u => this.canAfford(UCOST[u]) ? 1 : 0) : 0]; }
+  private canAfford(c: number[]) { const r = this.v.sim.eco.res; return r[0] >= c[0] && r[1] >= c[1] && r[2] >= c[2]; }
+  private buildMenu() {
+    const items: [number, string][] = [[BK.house, 'H'], [BK.store, 'L'], [BK.field, 'G'], [BK.barracks, 'K']];
+    return '<div class="btns build">' + items.map(([k, key]) => `<button data-a="build" data-n="${k}" ${this.canAfford(BCOST[k]) ? '' : 'class="no"'}>${BNAME[k]} <kbd>${key}</kbd><small>${costTxt(BCOST[k])} · ${BTIME[k] / 20} s</small></button>`).join('') + '</div>';
+  }
+}

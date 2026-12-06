@@ -95,11 +95,13 @@ export function buildProps(scene: THREE.Scene, grassCount: number) {
     group.add(mesh); return mesh;
   };
   // Palettens färger finns inbakade i trädens vertexfärger för stammar; lövverket är vitt och färgas per instans.
-  place(cypressGeo(), cyp, [0xffffff], 5.3, 0.22);
+  const cy = place(cypressGeo(), cyp, [0xffffff], 5.3, 0.22);
   const ol = place(oliveGeo(), oli, theme.treeOlive, 3.6, 0.16);
   const pi = place(pineGeo(), pin, theme.treePine, 6.2, 0.2);
   const bu = place(bushGeo(), bus, [0x6f8d3b, 0x7d9a4a, 0x8a8f4a, 0x9b9a52, 0x587a3a], 1.0, 0.07);
-  void ol; void pi; void bu;
+  const byKind: Record<string, THREE.InstancedMesh> = { cyp: cy, oli: ol, pin: pi, bus: bu };
+  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  const hide = (kind: string, idx: number) => { const m = byKind[kind]; if (!m) return; m.setMatrixAt(idx, zero); m.instanceMatrix.needsUpdate = true; };
 
   const rockColors = [theme.rock, theme.rockDark, 0xb2a994, 0x8a8478];
   for (let v = 0; v < 3; v++) {
@@ -158,7 +160,7 @@ export function buildProps(scene: THREE.Scene, grassCount: number) {
   group.add(fl);
 
   scene.add(group);
-  return { group, ao: aoList, treeCount: cyp.length + oli.length + pin.length };
+  return { group, ao: aoList, treeCount: cyp.length + oli.length + pin.length, hide };
 }
 
 /** Mjuka markskuggor (kontaktskuggor) som decaler */
