@@ -22,11 +22,11 @@ export class Villages {
     void slots;
     for (let k = 0; k < 5; k++) {
       let placed = false;
-      for (let r = 0; r < 40 && !placed; r += 2) for (let a = 0; a < 6.3 && !placed; a += 0.8) {
+      for (let r = 0; r < 64 && !placed; r += 2) for (let a = 0; a < 6.3 && !placed; a += 0.8) {
         const x = Math.round(mx + px * spots[k][0] + dx * spots[k][1] + Math.cos(a) * r) + 0.5, z = Math.round(mz + pz * spots[k][0] + dz * spots[k][1] + Math.sin(a) * r) + 0.5;
         const c = s.cellOf(x, z); if (c.i < 3 || c.j < 3 || c.i >= n - 3 || c.j >= n - 3) continue;
         let ok = true; for (let j = c.j - 2; j <= c.j + 2 && ok; j++) for (let i = c.i - 2; i <= c.i + 2; i++) if (g.blocked[j * n + i] || !reach[j * n + i]) { ok = false; break; }
-        if (!ok) continue; if (this.list.some(v => Math.hypot(v.x - x, v.z - z) < 10)) continue;
+        if (!ok) continue; if (this.list.some(v => Math.hypot(v.x - x, v.z - z) < 14)) continue;
         if (e.buildings.some(b => !b.dead && Math.hypot(b.x - x, b.z - z) < 13)) continue;
         this.list.push({ x, z, owner: -1, trust: 0, name: NAMES[k] }); placed = true;
       }

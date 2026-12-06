@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { house, store, field, barracks, tower, camp, market, buildingMaterial } from './buildings';
+import { house, store, field, barracks, tower, camp, market, beacon, buildingMaterial } from './buildings';
 import { Builder, mat, ico, cone } from './geom';
 import { heightAt, FOOT } from './world';
 import { RES, BK, BNAME, BCOST, BSIZE, BTIME, TRAINS, UCOST, UTIME, UNAMES, FOLK_BUILD, RNode } from './sim/eco';
@@ -11,7 +11,7 @@ import { VARIANT, MAXL, ROMAN } from './sim/skifte';
 const UNAME = UNAMES;
 const $ = (id: string) => document.getElementById(id)!;
 const costTxt = (c: number[]) => c.map((v, k) => v ? `${v} ${RES[k]}` : '').filter(Boolean).join(' · ') || 'gratis';
-const HOT: Record<string, number> = { KeyH: BK.house, KeyL: BK.store, KeyG: BK.field, KeyK: BK.barracks, KeyY: BK.tower, KeyB: BK.camp, KeyV: BK.market };
+const HOT: Record<string, number> = { KeyH: BK.house, KeyL: BK.store, KeyG: BK.field, KeyK: BK.barracks, KeyY: BK.tower, KeyB: BK.camp, KeyV: BK.market, KeyN: BK.beacon };
 
 /** Ekonomins delar av bilden: byggnader som växer, fyndigheter, resursrad, byggmeny, träningsknappar. */
 export class EcoView {
@@ -47,7 +47,7 @@ export class EcoView {
   }
 
   private geoFor(kind: number, k = 0) {
-    if (kind === BK.house) return house(k, 'A'); if (kind === BK.store) return store(); if (kind === BK.field) return field(k); if (kind === BK.tower) return tower('A'); if (kind === BK.camp) return camp(); if (kind === BK.market) return market(); return barracks('A');
+    if (kind === BK.house) return house(k, 'A'); if (kind === BK.store) return store(); if (kind === BK.field) return field(k); if (kind === BK.tower) return tower('A'); if (kind === BK.camp) return camp(); if (kind === BK.market) return market(); if (kind === BK.beacon) return beacon(); return barracks('A');
   }
   private groundH(x: number, z: number, hw: number, hd: number) { return Math.max(heightAt(x, z), heightAt(x - hw, z - hd), heightAt(x + hw, z - hd), heightAt(x - hw, z + hd), heightAt(x + hw, z + hd)); }
 
@@ -289,7 +289,7 @@ export class EcoView {
   private afford(b: any) { return [this.canAfford(BCOST[1]), this.canAfford(BCOST[2]), this.canAfford(BCOST[3]), this.canAfford(BCOST[4]), b ? UCOST.map((_, u) => this.canAfford(UCOST[u]) ? 1 : 0) : 0, [0, 1, 2].map(k => this.v.sim.eco.res[k] >= 100 ? 1 : 0)]; }
   private canAfford(c: number[]) { const r = this.v.sim.eco.res; return r[0] >= c[0] && r[1] >= c[1] && r[2] >= c[2]; }
   private buildMenu() {
-    const items: [number, string][] = [[BK.house, 'H'], [BK.store, 'L'], [BK.field, 'G'], [BK.barracks, 'K']]; const fk = this.v.sim.folk[0]; items.push(fk === 0 ? [BK.tower, 'Y'] : fk === 1 ? [BK.camp, 'B'] : fk === 2 ? [BK.market, 'V'] : [BK.house, 'H']); if (fk === 3) items.pop();
+    const items: [number, string][] = [[BK.house, 'H'], [BK.store, 'L'], [BK.field, 'G'], [BK.barracks, 'K']]; const fk = this.v.sim.folk[0]; items.push(fk === 0 ? [BK.tower, 'Y'] : fk === 1 ? [BK.camp, 'B'] : fk === 2 ? [BK.market, 'V'] : [BK.beacon, 'N']);
     return '<div class="btns build">' + items.map(([k, key]) => `<button data-a="build" data-n="${k}" ${this.canAfford(BCOST[k]) ? '' : 'class="no"'}>${BNAME[k]} <kbd>${key}</kbd><small>${costTxt(BCOST[k])} · ${BTIME[k] / 20} s</small></button>`).join('') + '</div>';
   }
 }

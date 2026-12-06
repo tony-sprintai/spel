@@ -16,7 +16,7 @@ import { FOLK } from './sim/combat';
 import { UNAMES } from './sim/eco';
 import { MISSIONS, setupMission, goalLine } from './sim/missions';
 const NAMES = UNAMES;
-const TNAME: UnitType[] = ['worker', 'holder', 'slinger', 'runner', 'chief', 'breaker', 'rider', 'hireling', 'stormer'];
+const TNAME: UnitType[] = ['worker', 'holder', 'slinger', 'runner', 'chief', 'breaker', 'rider', 'hireling', 'stormer', 'guard', 'archer', 'bodyguard', 'wavebreaker'];
 const $ = (id: string) => document.getElementById(id)!;
 
 /** Kopplar den deterministiska simen till bilden: interpolering, markering, kommandon, minikarta. */

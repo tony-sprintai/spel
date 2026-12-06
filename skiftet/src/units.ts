@@ -4,8 +4,8 @@ import { shared } from './terrain';
 import { theme } from './theme';
 import { heightAt } from './world';
 
-export type UnitType = 'worker' | 'holder' | 'slinger' | 'runner' | 'chief' | 'breaker' | 'rider' | 'hireling' | 'stormer';
-export const UNIT_TYPES: UnitType[] = ['worker', 'holder', 'slinger', 'runner', 'chief', 'breaker', 'rider', 'hireling', 'stormer'];
+export type UnitType = 'worker' | 'holder' | 'slinger' | 'runner' | 'chief' | 'breaker' | 'rider' | 'hireling' | 'stormer' | 'guard' | 'archer' | 'bodyguard' | 'wavebreaker';
+export const UNIT_TYPES: UnitType[] = ['worker', 'holder', 'slinger', 'runner', 'chief', 'breaker', 'rider', 'hireling', 'stormer', 'guard', 'archer', 'bodyguard', 'wavebreaker'];
 const T = theme;
 
 const SKIN = [0xd9a47a, 0xc98f63, 0xb97d54, 0xe0b48c];
@@ -210,8 +210,62 @@ function stormerGeo() {
   b.add(boxB(0.5, 0.7, 0.04), mat(0, 0.55, -0.2, 1, 1, 1, 0.1, 0, 0), 0x5a8a9a);
   return b.build();
 }
-const GEO: Record<UnitType, () => THREE.BufferGeometry> = { worker: workerGeo, holder: holderGeo, slinger: slingerGeo, runner: runnerGeo, chief: chiefGeo, breaker: breakerGeo, rider: riderGeo, hireling: hirelingGeo, stormer: stormerGeo };
-const SCALE: Record<UnitType, number> = { worker: 1.0, holder: 1.0, slinger: 0.98, runner: 0.98, chief: 1.28, breaker: 1.2, rider: 1.1, hireling: 0.98, stormer: 1.0 };
+/** Pansarvakt (Palatsfolket): tung bronshjälm, stor lagfärgad sköld, lång lans. */
+function guardGeo() {
+  const b = new Builder(); const skin = 0xb97d54;
+  legs(b, 0x9a8a6a, T.bronze, true, 0.095); torso(b, 0xd9ccaa, 0.38, 1.14, 0.22);
+  b.add(cyl(0.38, 0.32, 0.46, 8), mat(0, 0.78, 0, 1, 1, 0.76), T.bronze, { grad: [0.78, 1.24, 0.75, 1.35] });
+  b.add(boxB(0.72, 0.1, 0.42), mat(0, 0.62, 0), 0x888888, { extra: TEAMV, grad: [0.62, 0.72, 1, 1] });
+  arms(b, skin, T.bronze); head(b, 1.32, skin, 0.155);
+  b.add(ico(0.22, 1), mat(0, 1.37, 0, 1, 0.95, 1), T.bronze, { grad: [1.2, 1.55, 0.75, 1.4] });
+  b.add(boxB(0.62, 0.95, 0.07), mat(0.38, 0.35, 0.16), 0xffffff, { extra: { aPart: 3, aTeam: 1 } });
+  b.add(boxB(0.66, 0.99, 0.05), mat(0.38, 0.33, 0.12), T.bronze, { extra: { aPart: 3 } });
+  b.add(cyl(0.02, 0.025, 2.0, 5), mat(-0.3, -0.1, 0.1, 1, 1, 1, 0.06, 0, 0), 0x8a6a3a, { extra: { aPart: 4 } });
+  b.add(cone(0.05, 0.28, 4), mat(-0.3, 1.9, 0.22), 0xd2c7a7, { extra: { aPart: 4 } });
+  return b.build();
+}
+/** Pilryttare (Stäppvandrarna): häst med båge över ryggen och vit plym. */
+function archerGeo() {
+  const b = new Builder(); const skin = 0xd9a47a;
+  b.add(boxB(0.46, 0.46, 1.4), mat(0, 0.55, 0), 0xb89466, { grad: [0.55, 1.0, 0.8, 1.1], jitter: 0.02 });
+  b.add(boxB(0.38, 0.52, 0.38), mat(0, 0.95, 0.7, 1, 1, 1, -0.5, 0, 0), 0xb89466);
+  b.add(boxB(0.24, 0.28, 0.46), mat(0, 1.18, 0.98, 1, 1, 1, -0.3, 0, 0), 0xa07f52);
+  b.add(boxB(0.5, 0.06, 0.74), mat(0, 1.02, -0.05), 0x888888, { extra: TEAMV });
+  for (const [x, z, part] of [[0.17, 0.5, 1], [-0.17, 0.5, 2], [0.17, -0.5, 2], [-0.17, -0.5, 1]] as [number, number, number][]) b.add(cyl(0.055, 0.075, 0.62, 5), mat(x, 0.0, z), 0x6a4a2a, { extra: { aPart: part } });
+  b.add(cyl(0.12, 0.11, 0.46, 6), mat(0, 0.98, -0.05), 0x5a8a4a); head(b, 1.58, skin, 0.125, -0.05);
+  b.add(cone(0.1, 0.35, 5), mat(0, 1.72, -0.05), 0xf0ead0);
+  b.add(cyl(0.015, 0.02, 1.2, 4), mat(-0.3, 0.9, 0.15, 1, 1, 1, 0.0, 0, 0.0), 0x6a3a1a, { extra: { aPart: 4 } });
+  b.add(boxB(0.04, 0.9, 0.04), mat(0.28, 1.0, 0.0, 1, 1, 1, 0.1, 0, 0.3), 0x8a6a3a, { extra: { aPart: 4 } });
+  return b.build();
+}
+/** Livvakt (Hamnstäderna): bred, mörk rustning med guldkant, tunga svärd. */
+function bodyguardGeo() {
+  const b = new Builder(); const skin = 0xc98f63;
+  legs(b, 0x3a2a4a, T.bronze, true, 0.09); torso(b, 0x4a2a6a, 0.36, 1.14, 0.2, 0xd9a64a);
+  b.add(boxB(0.7, 0.1, 0.4), mat(0, 0.9, 0), 0x888888, { extra: TEAMV });
+  b.add(cyl(0.36, 0.3, 0.4, 8), mat(0, 0.8, 0, 1, 1, 0.74), 0xd9a64a, { grad: [0.8, 1.2, 0.75, 1.3] });
+  arms(b, skin, 0x4a2a6a); head(b, 1.3, skin, 0.15);
+  b.add(ico(0.18, 1), mat(0, 1.35, 0, 1, 0.8, 1), 0x2a1a3a, { grad: [1.2, 1.5, 0.8, 1.2] });
+  b.add(ico(0.07, 0), mat(0, 1.52, 0), 0xd9a64a);
+  b.add(boxB(0.1, 1.15, 0.03), mat(-0.3, 0.0, 0.2, 1, 1, 1, 0, 0, 0), 0xcfc8b4, { extra: { aPart: 4 } });
+  b.add(boxB(0.28, 0.05, 0.06), mat(-0.3, 0.12, 0.2), 0xd9a64a, { extra: { aPart: 4 } });
+  return b.build();
+}
+/** Vågbrytare (Havsvandrarna): bred blå sköld formad som en våg, ankarklubba. */
+function wavebreakerGeo() {
+  const b = new Builder(); const skin = 0xe0b48c;
+  legs(b, 0x3a5a6a, T.bronze, true, 0.09); torso(b, 0x4a7a8a, 0.36, 1.14, 0.26);
+  b.add(boxB(0.7, 0.1, 0.4), mat(0, 0.62, 0), 0x888888, { extra: TEAMV });
+  b.add(cyl(0.35, 0.3, 0.42, 8), mat(0, 0.8, 0, 1, 1, 0.74), 0x6a8a94, { grad: [0.8, 1.2, 0.75, 1.3] });
+  arms(b, skin, 0x4a7a8a); head(b, 1.3, skin, 0.15);
+  b.add(cone(0.2, 0.4, 7), mat(0, 1.36, -0.02), 0x2a4a5a);
+  b.add(ico(0.3, 1), mat(0.4, 0.75, 0.15, 0.4, 1.4, 1), 0xffffff, { extra: { aPart: 3, aTeam: 1 } });
+  b.add(cyl(0.035, 0.04, 1.3, 5), mat(-0.3, -0.05, 0.1, 1, 1, 1, 0.1, 0, 0), 0x5a3a20, { extra: { aPart: 4 } });
+  b.add(ico(0.16, 1), mat(-0.3, 1.25, 0.2), 0x7a8a94, { extra: { aPart: 4 } });
+  return b.build();
+}
+const GEO: Record<UnitType, () => THREE.BufferGeometry> = { worker: workerGeo, holder: holderGeo, slinger: slingerGeo, runner: runnerGeo, chief: chiefGeo, breaker: breakerGeo, rider: riderGeo, hireling: hirelingGeo, stormer: stormerGeo, guard: guardGeo, archer: archerGeo, bodyguard: bodyguardGeo, wavebreaker: wavebreakerGeo };
+const SCALE: Record<UnitType, number> = { worker: 1.0, holder: 1.0, slinger: 0.98, runner: 0.98, chief: 1.28, breaker: 1.2, rider: 1.1, hireling: 0.98, stormer: 1.0, guard: 1.1, archer: 1.1, bodyguard: 1.08, wavebreaker: 1.08 };
 
 export class UnitMesh {
   mesh: THREE.InstancedMesh; xray: THREE.InstancedMesh; anim: THREE.InstancedBufferAttribute; tcol: THREE.InstancedBufferAttribute; n = 0;

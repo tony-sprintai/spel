@@ -23,7 +23,7 @@ export class Skifte {
     this.initWater = this.water.slice();
   }
   cost(team: number): number[] | null {
-    const c = this.cost0(team); if (c && this.sim.folk[team] === 3) return c.map(v => (v * 3) >> 2); return c;
+    const c = this.cost0(team); if (c && this.sim.folk[team] === 3) return c.map(v => Math.floor(v * 3 / 5)); return c;
   }
   private cost0(team: number): number[] | null {
     const lv = this.level[team];

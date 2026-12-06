@@ -11,8 +11,8 @@ export const TICK_HZ = 20;
 export const DT = 1 / TICK_HZ;
 export const FX = 256;
 
-export type UType = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;   // 0 arbetare, 1 hållare, 2 kastare, 3 löpare, 4 hövding
-export const SPEED = [1.4, 1.7, 1.9, 2.8, 1.9, 1.3, 3.3, 2.5, 1.8];
+export type UType = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;   // 0 arbetare, 1 hållare, 2 kastare, 3 löpare, 4 hövding
+export const SPEED = [1.4, 1.7, 1.9, 2.8, 1.9, 1.3, 3.3, 2.5, 1.8, 1.5, 3.2, 2.2, 1.9];
 export const TYPE_NAMES = ['worker', 'holder', 'slinger', 'runner', 'chief'] as const;
 
 export interface Cmd { type: 'move' | 'stop' | 'gather' | 'build' | 'assist' | 'train' | 'cancel' | 'rally' | 'attack' | 'shift' | 'trade' | 'pack' | 'feed'; ids: number[]; x?: number; z?: number; node?: number; kind?: number; bld?: number; utype?: number; slot?: number; target?: number; tbld?: number; amove?: boolean; ai?: boolean; team?: number }
@@ -201,7 +201,7 @@ export class Sim {
     const R = 0.85, R2 = R * R;
     for (let i = 0; i < cnt; i++) {
       if (!this.combat.alive[i]) { this.vx[i] = this.vz[i] = 0; continue; }
-      const ux = this.x[i] / FX, uz = this.z[i] / FX; const speed = SPEED[this.type[i]] * (this.folk[this.team[i]] === 1 ? 1.05 : 1);
+      const ux = this.x[i] / FX, uz = this.z[i] / FX; const speed = SPEED[this.type[i]] * (this.folk[this.team[i]] === 1 ? 1.0 : 1);
       // separation
       let sx = 0, sz = 0; const hx = ((this.x[i] >> 8) - g.ox) >> 1, hz = ((this.z[i] >> 8) - g.oz) >> 1;
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
