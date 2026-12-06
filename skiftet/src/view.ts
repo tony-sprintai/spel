@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { Sim, buildWorldGrid, SPEED, TICK_HZ, FX, UType } from './sim';
-import { Crowd, UnitType } from './units';
+import { Crowd, UnitType, setTeamColors } from './units';
+import { setBuildingColors } from './buildings';
+import { VillageView } from './villageview';
 import { RtsCamera } from './camera';
 import { heightAt, place, inPond, PLAY } from './world';
 import { theme } from './theme';
@@ -9,9 +11,12 @@ import { FogView, CombatView } from './combatview';
 import { BK } from './sim/eco';
 import { Ai, LEVELS, makeCfg } from './sim/ai';
 import { sfx } from './audio';
+import { FOLK } from './sim/combat';
 
-const NAMES = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding'];
-const TNAME: UnitType[] = ['worker', 'holder', 'slinger', 'runner', 'chief'];
+import { UNAMES } from './sim/eco';
+import { MISSIONS, setupMission, goalLine } from './sim/missions';
+const NAMES = UNAMES;
+const TNAME: UnitType[] = ['worker', 'holder', 'slinger', 'runner', 'chief', 'breaker', 'rider', 'hireling', 'stormer'];
 const $ = (id: string) => document.getElementById(id)!;
 
 /** Kopplar den deterministiska simen till bilden: interpolering, markering, kommandon, minikarta. */
@@ -40,7 +45,7 @@ export class SimView {
     this.marker.visible = false; this.marker.renderOrder = 4; scene.add(this.marker);
     this.discs.userData.col = teamCol;
     this.syncAgents();
-    this.ecoV = new EcoView(this, scene, staticB, hideProp);
+    this.ecoV = new EcoView(this, scene, staticB, hideProp); this.vv = new VillageView(this, scene);
     this.fogV = new FogView(this, scene, rc.cam); this.cv = new CombatView(this, scene);
     this.miniBase = this.buildMiniBase();
     this.bind();
@@ -88,11 +93,12 @@ export class SimView {
 
   // --- spara och ladda: simen är deterministisk, så ett sparat parti är nivå, tick och spelarens kommandon
   private saveT = 0; private tipsT = 0; private tipOff = false; private tutIdx = 0; private replay: { tick: number; cmds: any[]; i: number } | null = null;
-  save() { try { localStorage.setItem('skiftet.save', JSON.stringify({ v: 2, seed: (window as any).__seed, level: this.level, persona: this.persona, tick: this.sim.tick, log: this.sim.log.filter(c => !c.ai) })); } catch { /* fullt lager */ } }
+  save() { try { localStorage.setItem('skiftet.save', JSON.stringify({ v: 4, camp: this.camp, league: this.league, folks: this.folks, seed: (window as any).__seed, level: this.level, persona: this.persona, tick: this.sim.tick, log: this.sim.log.filter(c => !c.ai) })); } catch { /* fullt lager */ } }
   static hasSave() { try { return !!localStorage.getItem('skiftet.save'); } catch { return false; } }
   load() {
-    const raw = localStorage.getItem('skiftet.save'); if (!raw) return; const d = JSON.parse(raw); if (d.seed && d.seed !== (window as any).__seed) { location.href = location.pathname + '?seed=' + d.seed + '&load=1'; return; }
-    this.level = d.level; this.persona = d.persona ?? 0; this.sim.ais.push(new Ai(this.sim, 1, makeCfg(d.level, this.persona))); this.replay = { tick: d.tick, cmds: d.log, i: 0 };
+    const raw = localStorage.getItem('skiftet.save'); if (!raw) return; const d = JSON.parse(raw);
+    if (d.camp >= 0 && d.seed && d.seed === (window as any).__seed) { this.startMission(d.camp, false); this.replay = { tick: d.tick, cmds: d.log, i: 0 }; $('menu').style.display = 'none'; this.ecoV.toast('Laddar sparat uppdrag …'); return; } if (d.seed && d.seed !== (window as any).__seed) { location.href = location.pathname + '?seed=' + d.seed + '&load=1'; return; }
+    this.level = d.level; this.persona = d.persona ?? 0; this.folks = d.folks ?? [0, 1]; this.sim.folk = this.folks.slice(); this.applyColors(); if (d.league) this.enableLeague(); this.sim.ais.push(new Ai(this.sim, 1, makeCfg(d.level, this.persona))); this.replay = { tick: d.tick, cmds: d.log, i: 0 };
     this.started = true; $('menu').style.display = 'none'; this.ecoV.toast('Laddar sparat parti …');
   }
   private stepReplay() {
@@ -129,16 +135,40 @@ export class SimView {
     else if (soldiers >= 10) t = 'Markera soldater och tryck C, sedan klicka, för anfallsmarsch. Datorns bas ligger långt bort. Förstör dess Hjärta och Kasern för att vinna.';
     if (!t || hearth.dead) { el.style.display = 'none'; return; } el.style.display = 'block'; $('tip2txt').textContent = t;
   }
-  persona = 0; paused = false;
-  start(level: number, persona = 0) {
+  persona = 0; paused = false; camp = -1;
+  static campDone(): number { try { return parseInt(localStorage.getItem('skiftet.camp') ?? '0', 10); } catch { return 0; } }
+  vv: VillageView; folks = [0, 0]; league = false;
+  /** Slår på Förbundsseger: byar placeras och byggs. */
+  enableLeague() { this.league = true; this.sim.villages.on = true; this.sim.villages.setup(); this.vv.build(); }
+  /** Folkfärger för enheter och byggnader; samma folk på båda sidor ger datorn en mörkare ton. */
+  applyColors() {
+    const a = FOLK[this.folks[0]].color; let b = FOLK[this.folks[1]].color; if (this.folks[0] === this.folks[1]) b = new THREE.Color(b).multiplyScalar(0.55).getHex();
+    setTeamColors(a, b, this.crowd); setBuildingColors(a, b);
+  }
+  start(level: number, persona = 0, folk = 0, oppFolk = -1) {
+    this.folks = [folk, oppFolk >= 0 ? oppFolk : (folk + 1 + ((window as any).__seed ?? 0)) % 4]; this.sim.folk = this.folks.slice(); this.applyColors();
     try { localStorage.removeItem('skiftet.save'); } catch { /* */ }
     this.level = level; this.persona = persona; this.started = true; this.sim.ais.push(new Ai(this.sim, 1, makeCfg(level, persona)));
-    $('menu').style.display = 'none'; this.ecoV.toast('Lycka till! Datorn är ' + makeCfg(level, persona).name);
+    $('menu').style.display = 'none'; this.ecoV.toast('Lycka till! Du är ' + FOLK[this.folks[0]].name + ', datorn är ' + makeCfg(level, persona).name + ' (' + FOLK[this.folks[1]].name + ')');
   }
+  /** Startar ett kampanjuppdrag: samma uppställning varje gång, med inledning innan klockan går. */
+  startMission(i: number, brief = true) {
+    this.camp = i; const m = MISSIONS[i]; const cfg = setupMission(this.sim, i); this.level = m.level; this.persona = m.persona; this.folks = this.sim.folk.slice();
+    if (m.league) { this.league = true; this.vv.build(); }
+    this.applyColors(); this.sim.ais.push(new Ai(this.sim, 1, cfg)); this.started = true; $('menu').style.display = 'none';
+    if (brief) {
+      $('brieftitle').textContent = `Uppdrag ${i + 1} av ${MISSIONS.length}: ${m.name}`; $('briefbody').innerHTML = m.intro.map(t => `<p>${t}</p>`).join('') + `<p class="goal">Mål: ${m.goalText}</p><p class="sub">${m.tip}</p>`;
+      $('brief').style.display = 'flex'; this.paused = true; $('briefgo').onclick = () => { $('brief').style.display = 'none'; this.paused = false; };
+    }
+  }
+  private goalT = 0;
   private checkOver() {
+    if (!this.over && this.sim.winner === 0 && this.camp >= 0) { try { localStorage.setItem('skiftet.camp', String(Math.max(SimView.campDone(), this.camp + 1))); } catch { /* */ } }
     if (this.over || this.sim.winner < 0) return; this.over = true; if (this.sim.winner === 0) sfx.win(); else sfx.lose(); const w = this.sim.winner === 0; const cap = this.sim.reason === 'kapitulation'; const m = Math.floor(this.sim.endTick / 1200), sc = Math.floor((this.sim.endTick % 1200) / 20);
     $('overtitle').textContent = w ? 'Seger' : 'Nederlag'; $('overtitle').className = w ? 'win' : 'lose';
-    $('overtxt').textContent = `${w ? (cap ? 'Datorn gav upp: Hjärtat föll och armén var slut' : 'Datorns bas föll') : (cap ? 'Du gav upp' : 'Din bas föll')} efter ${m} min ${sc} s. Du besegrade ${this.sim.combat.kills[0]} fiender och förlorade ${this.sim.combat.kills[1]}.`;
+    const rs = this.sim.reason; const lead = rs === 'förbund' ? (w ? 'Byarna skrev under förbundet' : 'Datorn samlade byarna i ett förbund') : rs === 'överlevde' ? 'Du höll ut och Skiftet gick över' : rs === 'hövding' ? 'Hövdingen föll och riket föll med honom' : rs === 'handledning' ? 'Byn klarar vintern' : w ? (cap ? 'Datorn gav upp: Hjärtat föll och armén var slut' : 'Datorns bas föll') : (cap ? 'Du gav upp' : 'Din bas föll');
+    $('overtxt').textContent = `${lead} efter ${m} min ${sc} s. Du besegrade ${this.sim.combat.kills[0]} fiender och förlorade ${this.sim.combat.kills[1]}.`;
+    const nx = $('nextm'); nx.style.display = w && this.camp >= 0 && this.camp + 1 < MISSIONS.length ? 'inline-block' : 'none';
     $('over').style.display = 'flex';
   }
 
@@ -175,7 +205,8 @@ export class SimView {
     this.crowd.update(dt);
     this.ecoV.update(dt);
     ev.length = 0; this.checkOver();
-    this.fogV.update(); this.cv.update(dt, this.crowd.lod);
+    this.goalT -= dt; if (this.goalT <= 0) { this.goalT = 0.5; const g = goalLine(this.sim); const el = $('goal'); el.textContent = g; el.style.display = g && this.started ? 'block' : 'none'; }
+    this.vv.update(); this.fogV.update(); this.cv.update(dt, this.crowd.lod);
     this.updateMarkers(dt);
     this.drawMini();
     if (this.selDirty) { this.ecoV.refresh(true); this.selDirty = false; }
@@ -210,7 +241,7 @@ export class SimView {
     return best;
   }
   setSelection(ids: number[], add = false) {
-    if (!add) this.selected.clear(); if (ids.length || !add) this.ecoV.selBld = -1;
+    if (!add) this.selected.clear(); if (ids.length || !add) this.ecoV.selBld = -1; this.ecoV.selVillage = -1;
     for (const i of ids) if (this.sim.team[i] === 0) this.selected.add(i);
     this.selDirty = true;
   }
@@ -266,7 +297,7 @@ export class SimView {
             for (let i = 0; i < this.sim.count; i++) if (this.sim.team[i] === 0 && this.visible(i) && this.sim.type[i] === this.sim.type[id] && this.screenOf(i, o) && o.x > 0 && o.y > 0 && o.x < innerWidth && o.y < innerHeight) ids.push(i);
             this.setSelection(ids, d.shift);
           } else if (id >= 0) { if (d.shift && this.selected.has(id)) { this.selected.delete(id); this.selDirty = true; } else this.setSelection([id], d.shift); }
-          else { const bi = d.shift ? -1 : this.ecoV.buildingAt(e.clientX, e.clientY); if (bi >= 0 && this.sim.eco.buildings[bi].team === 0) { this.setSelection([]); this.ecoV.selectBld(bi); } else if (!d.shift) this.setSelection([]); }
+          else { const vi = d.shift ? -1 : this.vv.pick(e.clientX, e.clientY); if (vi >= 0) { this.setSelection([]); this.ecoV.selectVillage(vi); this.lastTap = { t: now, id }; return; } const bi = d.shift ? -1 : this.ecoV.buildingAt(e.clientX, e.clientY); if (bi >= 0 && this.sim.eco.buildings[bi].team === 0) { this.setSelection([]); this.ecoV.selectBld(bi); } else if (!d.shift) this.setSelection([]); }
           this.lastTap = { t: now, id };
         }
         this.boxing = false;
@@ -287,7 +318,7 @@ export class SimView {
       }
       if (e.code === 'KeyC' && [...this.selected].some(i => this.sim.type[i] !== 0)) { this.amoveMode = true; this.canvas.style.cursor = 'crosshair'; this.ecoV.toast('Anfallsmarsch: klicka var de ska gå'); }
       if (e.code === 'Escape') { this.amoveMode = false; this.canvas.style.cursor = ''; }
-      if (e.code === 'KeyP') { this.paused = !this.paused; this.ecoV.toast(this.paused ? 'Pausat (P)' : 'Fortsätter'); }
+      if (e.code === 'KeyP') { this.paused = !this.paused; (window as any).__setPause?.(this.paused); }
       if (e.code === 'KeyX' && this.selected.size) this.sim.command({ type: 'stop', ids: [...this.selected].sort((a, b) => a - b) });
       if (e.code === 'KeyA' && e.ctrlKey) { e.preventDefault(); this.boxSelect(0, 0, innerWidth, innerHeight, false); }
     });
@@ -306,7 +337,7 @@ export class SimView {
     const cnt = this.selSig();
     if (!this.selected.size) { el.innerHTML = '<div class="empty">Dra en ruta eller klicka på dina enheter eller byggnader. Högerklick flyttar, samlar eller hjälper till att bygga.<br><small>Tangenter: X stopp · C anfallsmarsch · H hus · L lager · G åker · K kasern · T träna · . lediga · Ctrl+1..9 grupper · mittenknapp panorera · WASD · Q/E vrid</small></div>'; return; }
     let h = `<div class="tot">${this.selected.size} markerade</div><div class="chips">`;
-    for (let t = 0; t < 5; t++) if (cnt[t]) h += `<span class="chip t${t}">${cnt[t]} ${NAMES[t]}</span>`;
+    for (let t = 0; t < 9; t++) if (cnt[t]) h += `<span class="chip t${t}">${cnt[t]} ${NAMES[t]}</span>`;
     const hasSol = [...this.selected].some(i => this.sim.type[i] !== 0);
     h += '</div><div class="btns cmd"><button data-k="KeyX">Stopp <small>X</small></button>' + (hasSol ? '<button data-k="KeyC">Anfallsmarsch <small>C</small></button>' : '') + '</div>' + extra; el.innerHTML = h;
     el.querySelectorAll('.cmd button').forEach(b => (b as HTMLElement).onclick = () => dispatchEvent(new KeyboardEvent('keydown', { code: (b as HTMLElement).dataset.k })));
@@ -357,6 +388,7 @@ export class SimView {
     const u = (v: number) => (v / R / 2 + 0.5) * S; const s = this.sim;
     for (let i = 0; i < s.count; i++) { if (!this.visible(i)) continue; g.fillStyle = s.team[i] ? '#e0452d' : '#3fa6e0'; const big = s.type[i] === 4 ? 3.4 : 2.6; g.fillRect(u(s.wx(i)) - big / 2, u(s.wz(i)) - big / 2, big, big); if (this.selected.has(i)) { g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(u(s.wx(i)) - 2.4, u(s.wz(i)) - 2.4, 4.8, 4.8); } }
     for (const b of this.sim.eco.buildings) { if (b.kind === BK.field && b.id < 11) continue; g.fillStyle = b.team ? '#a0301f' : b.kind === BK.field ? '#c9ad4c' : '#3a2a1a'; if (!b.done) g.globalAlpha = 0.5; g.fillRect(u(b.x - b.hw * 0.7), u(b.z - b.hd * 0.7), Math.max(2, u(b.x + b.hw * 0.7) - u(b.x - b.hw * 0.7)), Math.max(2, u(b.z + b.hd * 0.7) - u(b.z + -b.hd * 0.7))); g.globalAlpha = 1; }
+    for (const vi of this.sim.villages.on ? this.sim.villages.list : []) { g.beginPath(); g.arc(u(vi.x), u(vi.z), 4, 0, 6.3); g.fillStyle = vi.owner < 0 ? '#999' : '#' + FOLK[this.folks[vi.owner]].color.toString(16).padStart(6, '0'); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1; g.stroke(); }
     this.drawMiniShift(g, S, R);
     this.drawMiniFog(g, S, R);
     // kamerans synfält

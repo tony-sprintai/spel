@@ -6,6 +6,7 @@ import { shared } from './terrain';
 
 export const buildingUniforms = { uNight: { value: 0 } };
 const teamCols = { A: new THREE.Color(theme.teamA), B: new THREE.Color(theme.teamB) };
+export function setBuildingColors(a: number, b: number) { teamCols.A.setHex(a); teamCols.B.setHex(b); }
 
 /** Material med lagfärg (aTeam), lysande delar (aGlow) och flaggvajande (aWave) */
 export function buildingMaterial(team: 'A' | 'B') {
@@ -387,4 +388,31 @@ export function buildAll(scene: THREE.Scene) {
   add('pier', pier(), matA, P('pier').x, P('pier').z, 0, 0.0);
   void matB; void PLACES; void cone; void ico;
   return { objects: out, matA, matB };
+}
+
+/** Läger (Stäppvandrarna): rund tältkåta av filt med lagfärgad rand och packade lådor. */
+export function camp() {
+  const b = new Builder();
+  b.add(cyl(3.0, 3.1, 0.2, 14), mat(0, -0.1, 0), 0xa38b66, { grad: [-0.1, 0.1, 0.8, 1] });
+  b.add(cyl(2.6, 2.7, 1.5, 14), mat(0, 0.1, 0), 0xe0d2a8, { grad: [0.1, 1.6, 0.75, 1.1] });
+  b.add(cone(2.9, 2.2, 14), mat(0, 1.6, 0), 0xd2bf90, { grad: [1.6, 3.8, 0.7, 1.15] });
+  b.add(cyl(2.72, 2.72, 0.3, 14), mat(0, 1.0, 0), 0x888888, { ...TEAM });
+  b.add(cyl(0.05, 0.07, 1.6, 5), mat(0, 3.7, 0), T.timberDark); flag(b, 0, 3.8, 0, 1.4, 1.2);
+  door(b, 0, 0.1, 2.62, 1.1, 1.2);
+  for (let i = 0; i < 3; i++) b.add(boxB(0.7, 0.5, 0.6), mat(2.2 + i * 0.1, 0.1 + i * 0.45, -1.8, 1, 1, 1, 0, 0.3 * i, 0), T.timber);
+  for (let i = 0; i < 6; i++) { const a = i * 1.05; b.add(cyl(0.05, 0.05, 1.2, 4), mat(Math.cos(a) * 3.3, 0.0, Math.sin(a) * 3.3, 1, 1, 1, 0, 0, 0), T.timberDark); }
+  return b.build();
+}
+/** Marknad (Hamnstäderna): bås med randig markis, amforor, vågar och tygbalar. */
+export function market() {
+  const b = new Builder();
+  b.add(boxB(7.4, 0.3, 6.2), mat(0, -0.1, 0), 0xa38b66, { grad: [-0.1, 0.2, 0.8, 1] });
+  for (const [x, z] of [[-3.2, 2.5], [3.2, 2.5], [-3.2, -2.5], [3.2, -2.5]]) b.add(cyl(0.16, 0.2, 3.2, 6), mat(x, 0.2, z), T.timber, { grad: [0.2, 3.4, 0.65, 1.05] });
+  for (let i = 0; i < 8; i++) b.add(boxB(0.92, 0.1, 6.4), mat(-3.2 + i * 0.92, 3.3 + (i % 2) * 0.02, 0, 1, 1, 1, 0, 0, i % 2 ? 0.0 : 0.0), i % 2 ? 0xe8dcc0 : 0x7a3a9a, { grad: [3.3, 3.45, 0.9, 1.1] });
+  b.add(boxB(7.5, 0.4, 0.2), mat(0, 3.0, 3.1), 0x888888, { ...TEAM });
+  b.add(boxB(5.6, 0.9, 1.0), mat(0, 0.2, -1.9), T.timber, { grad: [0.2, 1.1, 0.7, 1.05] });
+  for (let i = 0; i < 5; i++) { b.add(cyl(0.2, 0.34, 0.45, 8), mat(-2.4 + i * 1.1, 1.1, -1.9), i % 2 ? 0xb0592f : 0x9c4e2a, { grad: [1.1, 1.55, 0.7, 1.2] }); }
+  b.add(cyl(0.04, 0.04, 1.5, 4), mat(2.4, 0.2, 1.3), T.timberDark); b.add(boxB(1.2, 0.05, 0.05), mat(2.4, 1.7, 1.3), T.bronze); b.add(cyl(0.25, 0.25, 0.04, 10), mat(1.85, 1.35, 1.3), T.bronze); b.add(cyl(0.25, 0.25, 0.04, 10), mat(2.95, 1.35, 1.3), T.bronze);
+  for (let i = 0; i < 3; i++) b.add(cyl(0.3, 0.3, 1.0, 8), mat(-2.8 + i * 0.7, 0.2, 1.5, 1, 1, 1, Math.PI / 2, 0.2 * i, 0), [0x6a4a8a, 0xd9a64a, 0x4a8a7a][i], { grad: [0.2, 1.2, 0.8, 1.15] });
+  return b.build();
 }

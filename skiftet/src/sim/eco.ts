@@ -6,22 +6,28 @@ import { BHP } from './combat';
 
 /** Ekonomilagret: resurser, fyndigheter, byggnader, arbetarnas jobb och träningskö. Rent heltal i tillstånd, deterministiskt. */
 export const RES = ['Mat', 'Virke', 'Malm'] as const;
-export type NodeKind = 'cyp' | 'oli' | 'pin' | 'bus' | 'ore' | 'field' | 'reed';
+export type NodeKind = 'cyp' | 'oli' | 'pin' | 'bus' | 'ore' | 'field' | 'reed' | 'sapl';
 export interface RNode { x: number; z: number; type: 0 | 1 | 2 | 3; kind: NodeKind; idx: number; amt: number; alive: boolean; reach: number; bld: number }
 export const NT_MAT = 0, NT_WOOD = 1, NT_ORE = 2, NT_FIELD = 3;
 const GT = [14, 16, 18, 20];            // ticks per bärd enhet; råtakt 85, 75, 67 och 60 per minut, nettot efter gång blir nära 50 per minut
 export const CARRY = 10;
 export const FIELD_SLOTS = 5;
 
-export const BK = { hearth: 0, house: 1, store: 2, field: 3, barracks: 4, tower: 5 } as const;
-export const BNAME = ['Hjärta', 'Hus', 'Lager', 'Åker', 'Kasern', 'Torn'];
-export const BCOST: number[][] = [[0, 0, 0], [0, 40, 0], [0, 60, 0], [0, 60, 0], [0, 100, 0], [0, 0, 0]];
-export const BTIME = [0, 500, 600, 400, 1000, 0];              // ticks med en byggare
-export const BSIZE: [number, number][] = [[6.6, 5.2], [2.3, 2.2], [4.4, 3.3], [3.0, 2.5], [6.3, 3.5], [2.9, 2.9]];
+export const BK = { hearth: 0, house: 1, store: 2, field: 3, barracks: 4, tower: 5, camp: 6, market: 7 } as const;
+export const BNAME = ['Hjärta', 'Hus', 'Lager', 'Åker', 'Kasern', 'Torn', 'Läger', 'Marknad'];
+/** Folkens egna byggnader: Torn (A), Läger (B), Marknad (C). */
+export const FOLK_BUILD: Record<number, number> = { 5: 0, 6: 1, 7: 2 };
+export const BCOST: number[][] = [[0, 0, 0], [0, 40, 0], [0, 60, 0], [0, 60, 0], [0, 100, 0], [0, 100, 60], [0, 80, 0], [0, 120, 0]];
+export const BTIME = [0, 500, 600, 400, 1000, 700, 600, 700];              // ticks med en byggare
+export const BSIZE: [number, number][] = [[6.6, 5.2], [2.3, 2.2], [4.4, 3.3], [3.0, 2.5], [6.3, 3.5], [2.9, 2.9], [3.6, 3.2], [3.8, 3.0]];
 export const POP_HOUSE = 8, POP_BASE = 20, POP_MAX = 150;
-export const UCOST: number[][] = [[50, 0, 0], [60, 40, 0], [40, 50, 0], [70, 0, 30], [200, 0, 150]];
-export const UTIME = [300, 400, 400, 440, 800];
-export const TRAINS: number[][] = [[0], [], [], [], [1, 2, 3]];   // vilka enheter varje byggnadstyp tränar (per kind)
+export const UCOST: number[][] = [[50, 0, 0], [60, 40, 0], [40, 50, 0], [70, 0, 30], [200, 0, 150], [0, 120, 80], [100, 0, 45], [0, 0, 30], [50, 30, 45]];
+export const UTIME = [300, 400, 400, 440, 800, 700, 480, 200, 520];
+export const UNAMES = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding', 'Murbrytare', 'Ryttare', 'Hyrling', 'Stormbärare'];
+export const TRAINS: number[][] = [[0], [], [], [], [1, 2, 3], [], [0, 1, 2], []];
+/** Folkens egna enheter och var de tränas: [byggnadstyp, enhet]. */
+export const FOLK_UNITS: number[][][] = [[[4, 5]], [[4, 6], [6, 6]], [[7, 7]], [[4, 8]]];
+export const HIRE_TICKS = 20 * 60 * 5;   // vilka enheter varje byggnadstyp tränar (per kind)
 const PROG = [0, 10, 17, 23, 28, 32, 36, 40];
 
 export interface Bld {
@@ -76,7 +82,7 @@ export class Eco {
     this.nodes.push({ x, z, type: NT_FIELD, kind: 'field', idx: b.id, amt: 1 << 28, alive: done, reach: 2.2, bld: b.id });
     return b;
   }
-  popCap(team: number) { let c = POP_BASE; for (const b of this.buildings) if (b.team === team && b.done && !b.dead && b.kind === BK.house) c += POP_HOUSE; return Math.min(POP_MAX, c); }
+  popCap(team: number) { let c = POP_BASE; for (const b of this.buildings) if (b.team === team && b.done && !b.dead && b.kind === BK.house) c += POP_HOUSE; else if (b.team === team && b.done && !b.dead && b.kind === BK.camp) c += 6; return Math.min(POP_MAX, c); }
   pop(team: number, withQueue = true) { let n = 0; const s = this.sim; for (let i = 0; i < s.count; i++) if (s.team[i] === team && s.combat.alive[i]) n++; if (withQueue) for (const b of this.buildings) if (b.team === team && !b.dead) n += b.queue.length; return n; }
   nodeOfField(bi: number) { return this.nodes.findIndex(n => n.bld === bi); }
 
@@ -124,7 +130,7 @@ export class Eco {
   private orderTo(i: number, x: number, z: number) { this.sim.orderMove([i], x, z); }
   build(ids: number[], kind: number, x: number, z: number) {
     const ws = this.workers(ids); if (!ws.length) return; const team = this.sim.team[ws[0]];
-    if (kind < 1 || kind > 4) return;
+    if (kind < 1 || kind > 7 || kind === 3 && false) return; if (FOLK_BUILD[kind] !== undefined && FOLK_BUILD[kind] !== this.sim.folk[team]) { this.msg('Inte ditt folks byggnad', team); return; }
     const why = this.canPlace(kind, x, z, team); if (why) { this.msg(why, team); return; }
     const lack = this.canAfford(team, BCOST[kind]); if (lack >= 0) { this.msg('För lite ' + RES[lack], team); return; }
     this.pay(team, BCOST[kind], 1);
@@ -139,12 +145,28 @@ export class Eco {
   }
   train(bi: number, ut: number) {
     const b = this.buildings[bi]; if (!b || !b.done || b.dead) return;
-    if (!(TRAINS[b.kind] ?? []).includes(ut)) return;
+    if (!this.trainable(b).includes(ut)) return;
     if (b.queue.length >= 5) { this.msg('Kön är full', b.team); return; }
     if (ut === 3 && this.sim.skifte.level[b.team] < 1) { this.msg('Löpare kräver Skifte I', b.team); return; }
     const lack = this.canAfford(b.team, UCOST[ut]); if (lack >= 0) { this.msg('För lite ' + RES[lack], b.team); return; }
     if (this.pop(b.team) >= this.popCap(b.team)) { this.msg('Bygg fler hus', b.team); return; }
     this.pay(b.team, UCOST[ut], 1); b.queue.push(ut); if (b.queue.length === 1) b.timer = UTIME[ut];
+  }
+  /** Vad en byggnad kan träna, inklusive folkets egna enheter. */
+  trainable(b: Bld): number[] {
+    const out = (TRAINS[b.kind] ?? []).slice(); for (const [k, u] of FOLK_UNITS[this.sim.folk[b.team]] ?? []) if (k === b.kind && !out.includes(u)) out.push(u); return out;
+  }
+  /** Hamnstäderna: växla 100 av en resurs mot 75 av en annan vid Marknad. kind = från * 3 + till. */
+  trade(team: number, kind: number) {
+    if (this.sim.folk[team] !== 2) return; const from = Math.floor(kind / 3), to = kind % 3; if (from === to || from > 2 || to > 2) return;
+    if (!this.buildings.some(b => b.team === team && b.kind === BK.market && b.done && !b.dead)) { this.msg('Du behöver en Marknad', team); return; }
+    if (this.res[team * 3 + from] < 100) { this.msg('För lite ' + RES[from], team); return; }
+    this.res[team * 3 + from] -= 100; this.res[team * 3 + to] += 75;
+  }
+  /** Stäppvandrarna: packa ett Läger och få tillbaka 50 Virke, så att det kan byggas om någon annanstans. */
+  pack(bi: number, team: number) {
+    const b = this.buildings[bi]; if (!b || b.dead || b.team !== team || b.kind !== BK.camp || !b.done) return;
+    this.destroy(bi); this.res[team * 3 + 1] += 50; this.msg('Lägret packat, 50 Virke tillbaka', team);
   }
   cancel(bi: number, slot: number) {
     const b = this.buildings[bi]; if (!b || slot < 0 || slot >= b.queue.length) return;
@@ -160,7 +182,7 @@ export class Eco {
   }
   private dropoffFor(team: number, x: number, z: number): number {
     let best = -1, bd = 1e18;
-    for (const b of this.buildings) { if (b.dead || b.team !== team || !b.done || (b.kind !== BK.hearth && b.kind !== BK.store)) continue; const d = this.distToBld(b, x, z); if (d < bd) { bd = d; best = b.id; } }
+    for (const b of this.buildings) { if (b.dead || b.team !== team || !b.done || (b.kind !== BK.hearth && b.kind !== BK.store && b.kind !== BK.camp)) continue; const d = this.distToBld(b, x, z); if (d < bd) { bd = d; best = b.id; } }
     return best;
   }
   step() {
@@ -179,7 +201,7 @@ export class Eco {
       } else if (j === 2) {
         const n = this.nodes[this.jnode[i]];
         if (!n || !n.alive) { if (this.carry[i]) this.toDrop(i); else this.job[i] = 1; continue; }
-        if (++this.jtimer[i] >= GT[n.type]) {
+        if (++this.jtimer[i] * this.gatherPct(i) >= GT[n.type] * 100) {
           this.jtimer[i] = 0; this.carry[i]++; this.ctype[i] = n.type === NT_FIELD ? NT_MAT : n.type;
           if (n.type !== NT_FIELD && --n.amt <= 0) { n.alive = false; this.events.push({ kind: 'depleted', node: this.jnode[i] }); }
           if (this.carry[i] >= CARRY) this.toDrop(i);
@@ -218,6 +240,12 @@ export class Eco {
     }
   }
   jbld: Int32Array = new Int32Array(1200);
+  /** Skördefart i procent: Palatsfolkets närhetsbonus när arbetaren är nära det egna Hjärtat. */
+  private gatherPct(i: number): number {
+    const s = this.sim, t = s.team[i]; if (s.folk[t] === 2) return 110; if (s.folk[t] !== 0) return 100;
+    const h = this.buildings.find(b => b.team === t && b.kind === BK.hearth && !b.dead); if (!h) return 100;
+    const dx = s.x[i] / FX - h.x, dz = s.z[i] / FX - h.z; return dx * dx + dz * dz < 20 * 20 ? 115 : 100;
+  }
   private toDrop(i: number) {
     const s = this.sim; const ux = s.x[i] / FX, uz = s.z[i] / FX; const bi = this.dropoffFor(s.team[i], ux, uz);
     if (bi < 0) { this.job[i] = 0; return; }

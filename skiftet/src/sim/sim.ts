@@ -2,18 +2,20 @@ import { Grid } from './grid';
 import { Eco } from './eco';
 import { Combat } from './combat';
 import { Fog } from './fog';
+import { Villages } from './villages';
 import { Skifte } from './skifte';
+import { evalMission } from './missions';
 
 /** Deterministisk simulering. Inga DOM-beroenden, inga Math.random, Date eller trigonometri. */
 export const TICK_HZ = 20;
 export const DT = 1 / TICK_HZ;
 export const FX = 256;
 
-export type UType = 0 | 1 | 2 | 3 | 4;   // 0 arbetare, 1 hållare, 2 kastare, 3 löpare, 4 hövding
-export const SPEED = [1.4, 1.7, 1.9, 2.8, 1.9];
+export type UType = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;   // 0 arbetare, 1 hållare, 2 kastare, 3 löpare, 4 hövding
+export const SPEED = [1.4, 1.7, 1.9, 2.8, 1.9, 1.3, 3.3, 2.5, 1.8];
 export const TYPE_NAMES = ['worker', 'holder', 'slinger', 'runner', 'chief'] as const;
 
-export interface Cmd { type: 'move' | 'stop' | 'gather' | 'build' | 'assist' | 'train' | 'cancel' | 'rally' | 'attack' | 'shift'; ids: number[]; x?: number; z?: number; node?: number; kind?: number; bld?: number; utype?: number; slot?: number; target?: number; tbld?: number; amove?: boolean; ai?: boolean; team?: number }
+export interface Cmd { type: 'move' | 'stop' | 'gather' | 'build' | 'assist' | 'train' | 'cancel' | 'rally' | 'attack' | 'shift' | 'trade' | 'pack' | 'feed'; ids: number[]; x?: number; z?: number; node?: number; kind?: number; bld?: number; utype?: number; slot?: number; target?: number; tbld?: number; amove?: boolean; ai?: boolean; team?: number }
 export interface LoggedCmd extends Cmd { tick: number }
 
 interface Flow { dir: Uint8Array; cost: Int32Array; key: number }
@@ -30,14 +32,16 @@ export class Sim {
   private head: Int32Array; private next: Int32Array; private hn: number;
   private near: Uint8Array;
   stats = { flowBuilds: 0, flowMs: 0 };
-  eco: Eco; combat: Combat; fog: Fog; skifte: Skifte; ais: { step(): void; team: number }[] = []; winner = -1; endTick = 0;
+  eco: Eco; combat: Combat; fog: Fog; skifte: Skifte; villages: Villages; ais: { step(): void; team: number }[] = []; winner = -1; endTick = 0;
   grid: Grid;
+  /** Folk per lag: 0 Havsfolket (jämnt), 1 Skogsfolket, 2 Bergsfolket, 3 Strandfolket. */
+  folk = [0, 0]; born: Int32Array; scn: { idx: number; shifts: { tick: number; variant: number; done: boolean }[]; baseHouses: number; baseStores: number } | null = null;
   constructor(gridIn: Grid, cap = 1200) {
     const grid: Grid = { n: gridIn.n, ox: gridIn.ox, oz: gridIn.oz, blocked: gridIn.blocked.slice() }; this.grid = grid;   // simen äger sin egen kopia, byggnader ändrar den
-    this.cap = cap; const n = grid.n; this.eco = new Eco(this); this.combat = new Combat(this); this.fog = new Fog(this); this.skifte = new Skifte(this);
+    this.cap = cap; const n = grid.n; this.eco = new Eco(this); this.combat = new Combat(this); this.fog = new Fog(this); this.skifte = new Skifte(this); this.villages = new Villages(this);
     const mk = () => new Int32Array(cap);
     this.x = mk(); this.z = mk(); this.px = mk(); this.pz = mk(); this.vx = mk(); this.vz = mk(); this.tx = mk(); this.tz = mk(); this.flowId = mk(); this.lx = mk(); this.lz = mk();
-    this.type = new Uint8Array(cap); this.team = new Uint8Array(cap); this.ord = new Uint8Array(cap); this.stall = new Uint16Array(cap); this.los = new Uint8Array(cap);
+    this.born = new Int32Array(cap); this.type = new Uint8Array(cap); this.team = new Uint8Array(cap); this.ord = new Uint8Array(cap); this.stall = new Uint16Array(cap); this.los = new Uint8Array(cap);
     this.hn = (n >> 1) + 1; this.head = new Int32Array(this.hn * this.hn); this.next = new Int32Array(cap);
     this.near = new Uint8Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -76,7 +80,7 @@ export class Sim {
     if (this.count >= this.cap) return -1;
     const id = this.count++;
     this.x[id] = this.px[id] = Math.round(wx * FX); this.z[id] = this.pz[id] = Math.round(wz * FX);
-    this.combat.init(id, type); this.type[id] = type; this.team[id] = team; this.ord[id] = 0; this.flowId[id] = -1; this.vx[id] = this.vz[id] = 0;
+    this.type[id] = type; this.team[id] = team; this.born[id] = this.tick; this.combat.init(id, type); this.ord[id] = 0; this.flowId[id] = -1; this.vx[id] = this.vz[id] = 0;
     return id;
   }
   wx(id: number) { return this.x[id] / FX; }
@@ -140,6 +144,9 @@ export class Sim {
   private applyCmd(c: Cmd) {
     const e = this.eco;
     if (c.type === 'shift') { this.skifte.start(c.team ?? 0, c.kind ?? 0); return; }
+    if (c.type === 'feed') { this.villages.feed(c.team ?? 0, c.kind ?? 0); return; }
+    if (c.type === 'trade') { e.trade(c.team ?? 0, c.kind ?? 0); return; }
+    if (c.type === 'pack') { e.pack(c.tbld ?? -1, c.team ?? 0); return; }
     if (c.type === 'attack') { this.combat.attack(c.ids, c.target ?? -1, c.tbld ?? -1); return; }
     if (c.type === 'gather') { e.gather(c.ids, c.node!); return; }
     if (c.type === 'build') { e.build(c.ids, c.kind!, c.x!, c.z!); return; }
@@ -185,7 +192,7 @@ export class Sim {
   step() {
     // kommandon
     if (this.queue.length) { for (const c of this.queue) { this.log.push({ ...c, tick: this.tick }); this.applyCmd(c); } this.queue.length = 0; }
-    this.eco.step(); this.combat.step(); this.skifte.step(); if (this.tick % 4 === 0) this.fog.step();
+    this.eco.step(); this.combat.step(); this.skifte.step(); this.villages.step(); if (this.tick % 4 === 0) this.fog.step();
     if (this.winner < 0) { for (const a of this.ais) a.step(); if (this.tick % 20 === 7) this.checkEnd(); }
     const n = this.grid.n, g = this.grid, cnt = this.count;
     // spatialt rutnät (2x2-rutor)
@@ -194,7 +201,7 @@ export class Sim {
     const R = 0.85, R2 = R * R;
     for (let i = 0; i < cnt; i++) {
       if (!this.combat.alive[i]) { this.vx[i] = this.vz[i] = 0; continue; }
-      const ux = this.x[i] / FX, uz = this.z[i] / FX; const speed = SPEED[this.type[i]];
+      const ux = this.x[i] / FX, uz = this.z[i] / FX; const speed = SPEED[this.type[i]] * (this.folk[this.team[i]] === 1 ? 1.05 : 1);
       // separation
       let sx = 0, sz = 0; const hx = ((this.x[i] >> 8) - g.ox) >> 1, hz = ((this.z[i] >> 8) - g.oz) >> 1;
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
@@ -264,13 +271,14 @@ export class Sim {
   }
   checkEnd() {
     const d0 = this.defeated(0), d1 = this.defeated(1); const end = (w: number, r: string) => { this.winner = w; this.endTick = this.tick; this.reason = r; };
-    if (d1) end(0, 'bas'); else if (d0) end(1, 'bas'); else if (this.capitulates(1)) end(0, 'kapitulation'); else if (this.capitulates(0)) end(1, 'kapitulation');
+    const mv = evalMission(this); if (mv) { end(mv[0], mv[1]); return; }
+    const lw = this.villages.on ? this.villages.winner() : -1; if (lw >= 0) end(lw, 'förbund'); else if (d1) end(0, 'bas'); else if (d0) end(1, 'bas'); else if (this.capitulates(1)) end(0, 'kapitulation'); else if (this.capitulates(0)) end(1, 'kapitulation');
   }
   /** FNV-1a över alla enheters tillstånd. */
   hash(): number {
     let h = 0x811c9dc5;
     const mix = (v: number) => { h ^= v & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 8) & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 16) & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 24) & 0xff; h = Math.imul(h, 16777619); };
-    mix(this.tick); mix(this.count); mix(this.winner); this.eco.hash(mix); this.combat.hash(mix); this.fog.hash(mix); this.skifte.hash(mix);
+    mix(this.folk[0] * 4 + this.folk[1]); mix(this.tick); mix(this.count); mix(this.winner); this.eco.hash(mix); this.combat.hash(mix); this.fog.hash(mix); this.skifte.hash(mix); this.villages.hash(mix);
     for (let i = 0; i < this.count; i++) { mix(this.x[i]); mix(this.z[i]); mix(this.ord[i]); mix(this.tx[i]); mix(this.tz[i]); }
     return h >>> 0;
   }
