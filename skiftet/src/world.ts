@@ -95,5 +95,23 @@ export function blocked(x: number, z: number, margin = 0): boolean {
   for (const p of PLACES) if (Math.hypot(x - p.x, z - p.z) < p.r + margin) return true;
   return false;
 }
+// Byggnaders fotavtryck (halva sidor i byggnadens egna koordinater, y-rotation = rot). r>0 = cirkel.
+export const FOOT: { id: string; hw: number; hd: number; cz: number; r?: number }[] = [
+  { id: 'hearth', hw: 6.6, hd: 5.2, cz: 0.2 },
+  { id: 'house1', hw: 2.3, hd: 2.2, cz: 0 }, { id: 'house2', hw: 2.3, hd: 2.2, cz: 0 }, { id: 'house3', hw: 2.3, hd: 2.2, cz: 0 },
+  { id: 'house4', hw: 2.3, hd: 2.2, cz: 0 }, { id: 'house5', hw: 2.3, hd: 2.2, cz: 0 },
+  { id: 'store', hw: 4.4, hd: 3.3, cz: 0 }, { id: 'barracks', hw: 6.3, hd: 3.5, cz: -0.8 },
+  { id: 'tower', hw: 0, hd: 0, cz: 0, r: 2.9 },
+];
+export function footprintBlocked(x: number, z: number, margin = 0): boolean {
+  for (const f of FOOT) {
+    const p = place(f.id); const dx = x - p.x, dz = z - p.z;
+    if (f.r) { if (Math.hypot(dx, dz) < f.r + margin) return true; continue; }
+    const c = Math.cos(p.rot), s = Math.sin(p.rot);
+    const lx = dx * c - dz * s, lz = dx * s + dz * c;
+    if (Math.abs(lx) < f.hw + margin && Math.abs(lz - f.cz) < f.hd + margin) return true;
+  }
+  return false;
+}
 export function inPond(x: number, z: number, margin = 0) { return Math.hypot(x - POND.x, z - POND.z) < POND.r + 3 + margin; }
 export { mulberry32, clamp, lerp, smoothstep };

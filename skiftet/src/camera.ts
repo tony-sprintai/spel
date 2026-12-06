@@ -15,7 +15,7 @@ export class RtsCamera {
     this.cam = new THREE.PerspectiveCamera(38, 1, 0.5, 900);
     addEventListener('keydown', e => { if ((e.target as HTMLElement).tagName === 'INPUT') return; this.keys.add(e.code); if (e.code === 'Space') this.introOn = false; if (e.code === 'Home') { this.tT.set(2, 2.5, 4); this.tYaw = 0; this.tDist = 52; } });
     addEventListener('keyup', e => this.keys.delete(e.code));
-    el.addEventListener('mousedown', e => { if (e.button === 1 || e.button === 2) { this.drag = true; this.lx = e.clientX; this.ly = e.clientY; e.preventDefault(); this.introOn = false; } });
+    el.addEventListener('mousedown', e => { if (e.button === 1) { this.drag = true; this.lx = e.clientX; this.ly = e.clientY; e.preventDefault(); this.introOn = false; } });
     addEventListener('mouseup', () => { this.drag = false; });
     el.addEventListener('contextmenu', e => e.preventDefault());
     el.addEventListener('mouseenter', () => this.inside = true); el.addEventListener('mouseleave', () => this.inside = false);
@@ -23,7 +23,7 @@ export class RtsCamera {
       this.mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); this.px = e.clientX; this.py = e.clientY;
       if (this.drag) {
         const k = this.tDist * 0.0016, dx = e.clientX - this.lx, dy = e.clientY - this.ly; this.lx = e.clientX; this.ly = e.clientY;
-        if (e.shiftKey || (e.buttons & 2)) this.tYaw -= dx * 0.005; else this.pan(-dx * k, -dy * k);
+        if (e.shiftKey) this.tYaw -= dx * 0.005; else this.pan(-dx * k, -dy * k);
       }
     });
     el.addEventListener('wheel', e => {
@@ -34,6 +34,8 @@ export class RtsCamera {
       this.tDist = nd;
     }, { passive: false });
   }
+  moveTo(x: number, z: number) { this.tT.set(x, 2.5, z); this.introOn = false; }
+  get dest() { return this.tT; }
   pan(rx: number, rz: number) {
     const s = Math.sin(this.tYaw), c = Math.cos(this.tYaw);
     this.tT.x += rx * c + rz * s; this.tT.z += -rx * s + rz * c;
