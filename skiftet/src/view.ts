@@ -5,6 +5,8 @@ import { setBuildingColors } from './buildings';
 import { VillageView } from './villageview';
 import { RtsCamera } from './camera';
 import { heightAt, place, inPond, PLAY } from './world';
+import { HALF, MAP_SIZE } from './mapsize';
+import { narrator } from './narrator';
 import { theme } from './theme';
 import { EcoView } from './ecoview';
 import { FogView, CombatView } from './combatview';
@@ -92,11 +94,12 @@ export class SimView {
   visible(i: number) { return this.sim.combat.alive[i] === 1 && (this.sim.team[i] === 0 || this.sim.fog.at(0, this.sim.wx(i), this.sim.wz(i)) === 2); }
 
   // --- spara och ladda: simen är deterministisk, så ett sparat parti är nivå, tick och spelarens kommandon
-  private saveT = 0; private tipsT = 0; private tipOff = false; private tutIdx = 0; private replay: { tick: number; cmds: any[]; i: number } | null = null;
-  save() { try { localStorage.setItem('skiftet.save', JSON.stringify({ v: 4, camp: this.camp, league: this.league, folks: this.folks, seed: (window as any).__seed, level: this.level, persona: this.persona, tick: this.sim.tick, log: this.sim.log.filter(c => !c.ai) })); } catch { /* fullt lager */ } }
+  private spokenStep = -1; private saveT = 0; private tipsT = 0; private tipOff = false; private tutIdx = 0; private replay: { tick: number; cmds: any[]; i: number } | null = null;
+  save() { try { localStorage.setItem('skiftet.save', JSON.stringify({ v: 4, map: MAP_SIZE, camp: this.camp, league: this.league, folks: this.folks, seed: (window as any).__seed, level: this.level, persona: this.persona, tick: this.sim.tick, log: this.sim.log.filter(c => !c.ai) })); } catch { /* fullt lager */ } }
   static hasSave() { try { return !!localStorage.getItem('skiftet.save'); } catch { return false; } }
   load() {
     const raw = localStorage.getItem('skiftet.save'); if (!raw) return; const d = JSON.parse(raw);
+    if ((d.map | 0) !== MAP_SIZE && d.camp < 0) { location.href = location.pathname + '?seed=' + d.seed + (d.map ? '&map=1' : '') + '&load=1'; return; }
     if (d.camp >= 0 && d.seed && d.seed === (window as any).__seed) { this.startMission(d.camp, false); this.replay = { tick: d.tick, cmds: d.log, i: 0 }; $('menu').style.display = 'none'; this.ecoV.toast('Laddar sparat uppdrag …'); return; } if (d.seed && d.seed !== (window as any).__seed) { location.href = location.pathname + '?seed=' + d.seed + '&load=1'; return; }
     this.level = d.level; this.persona = d.persona ?? 0; this.folks = d.folks ?? [0, 1]; this.sim.folk = this.folks.slice(); this.applyColors(); if (d.league) this.enableLeague(); this.sim.ais.push(new Ai(this.sim, 1, makeCfg(d.level, this.persona))); this.replay = { tick: d.tick, cmds: d.log, i: 0 };
     this.started = true; $('menu').style.display = 'none'; this.ecoV.toast('Laddar sparat parti …');
@@ -124,7 +127,7 @@ export class SimView {
       ['Skifte: ändra kartan med Skifte-knappen uppe i mitten. Vått eller Torrt, du har en minuts förvarning.', P(c => c.type === 'shift')],
     ];
     while (this.tutIdx < steps.length && steps[this.tutIdx][1]()) this.tutIdx++;
-    if (this.tutIdx < steps.length && s.tick < 20 * 60 * 25) { el.style.display = 'block'; $('tip2txt').textContent = `Steg ${this.tutIdx + 1} av ${steps.length}: ${steps[this.tutIdx][0]}`; return; }
+    if (this.tutIdx < steps.length && s.tick < 20 * 60 * 25) { el.style.display = 'block'; $('tip2txt').textContent = `Steg ${this.tutIdx + 1} av ${steps.length}: ${steps[this.tutIdx][0]}`; if (this.spokenStep !== this.tutIdx) { this.spokenStep = this.tutIdx; narrator.say(steps[this.tutIdx][0]); } return; }
     let t = '';
     if (s.tick < 20 * 90 && !this.sim.log.some(c => c.type === 'gather' && !c.ai && c.tick > 5)) t = 'Markera arbetare (vänsterklick eller dra en ruta) och högerklicka på en bärbuske, ett träd eller en åker för att samla.';
     else if (idle > 0 && s.tick > 20 * 20) t = `${idle} arbetare står stilla. Tryck på Lediga uppe i mitten, eller punkt, och ge dem något att göra.`;
@@ -158,7 +161,7 @@ export class SimView {
     this.applyColors(); this.sim.ais.push(new Ai(this.sim, 1, cfg)); this.started = true; $('menu').style.display = 'none';
     if (brief) {
       $('brieftitle').textContent = `Uppdrag ${i + 1} av ${MISSIONS.length}: ${m.name}`; $('briefbody').innerHTML = m.intro.map(t => `<p>${t}</p>`).join('') + `<p class="goal">Mål: ${m.goalText}</p><p class="sub">${m.tip}</p>`;
-      $('brief').style.display = 'flex'; this.paused = true; $('briefgo').onclick = () => { $('brief').style.display = 'none'; this.paused = false; };
+      $('brief').style.display = 'flex'; this.paused = true; narrator.say(m.name + '. ' + m.intro.join(' ') + ' Mål: ' + m.goalText); $('briefgo').onclick = () => { $('brief').style.display = 'none'; this.paused = false; narrator.stop(); };
     }
   }
   private goalT = 0;
@@ -362,8 +365,8 @@ export class SimView {
   private drawMiniFog(g: CanvasRenderingContext2D, S: number, R: number) {
     const f = this.sim.fog; if (!this.miniFog) { this.miniFog = document.createElement('canvas'); this.miniFog.width = this.miniFog.height = f.n; }
     if (f.version !== this.miniFogVer) { this.miniFogVer = f.version; const c = this.miniFog.getContext('2d')!; const im = c.createImageData(f.n, f.n); const st = f.state[0]; for (let k = 0; k < st.length; k++) { im.data[k * 4] = 4; im.data[k * 4 + 1] = 6; im.data[k * 4 + 2] = 10; im.data[k * 4 + 3] = st[k] === 0 ? 235 : st[k] === 1 ? 110 : 0; } c.putImageData(im, 0, 0); }
-    // dimmans rutnät täcker -80..80, minikartan -R..R
-    const k = S / (2 * R); g.imageSmoothingEnabled = true; g.drawImage(this.miniFog, (f.n ? (-80 + R) * k : 0), (-80 + R) * k, f.n * k, f.n * k);
+    // dimmans rutnät täcker -HALF..HALF, minikartan -R..R
+    const k = S / (2 * R); g.imageSmoothingEnabled = true; g.drawImage(this.miniFog, (f.n ? (-HALF + R) * k : 0), (-HALF + R) * k, f.n * k, f.n * k);
   }
   private shiftCv: HTMLCanvasElement | null = null; private shiftVer = -1; shiftPulse = 0;
   /** Minikartan: vad Skiftena har tagit (blått) och gett (sand), med en pulserande ring efter ett Skifte. */

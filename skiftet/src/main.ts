@@ -17,6 +17,8 @@ import { buildFx, fxUniforms, Gulls } from './fx';
 import { RtsCamera } from './camera';
 import { reseed } from './world';
 import { resetScatter } from './scatter';
+import { MAP_SIZE } from './mapsize';
+import { narrator } from './narrator';
 import { heightAt, place, slopeAt, blocked, inPond, PLAY } from './world';
 import { theme } from './theme';
 import { SimView } from './view';
@@ -193,14 +195,16 @@ rc.introOn = qs.get('intro') !== '0';
 if (qs.get('start') && campQ >= 0 && MISSIONS[campQ]) view.startMission(campQ, !qs.get('nobrief'));
 else if (qs.get('start')) { if (qs.get('league')) view.enableLeague(); view.start(parseInt(qs.get('ai') ?? '1', 10), parseInt(qs.get('p') ?? '0', 10), parseInt(qs.get('f') ?? '0', 10), parseInt(qs.get('of') ?? '-1', 10)); }
 document.querySelectorAll('#menu [data-lv]').forEach(b => (b as HTMLElement).onclick = () => { if (($('leaguechk') as HTMLInputElement).checked) view.enableLeague(); view.start(parseInt((b as HTMLElement).dataset.lv!, 10), parseInt(($('persona') as HTMLSelectElement).value, 10), parseInt(($('folk') as HTMLSelectElement).value, 10)); });
-$('newmap').onclick = () => { const sd = Math.floor(Math.random() * 90000) + 10; location.href = location.pathname + '?seed=' + sd; };
+const MAPQ = MAP_SIZE ? '&map=1' : '';
+($('mapsize') as HTMLSelectElement).value = String(MAP_SIZE); $('mapsize').onchange = () => { location.href = location.pathname + '?seed=' + mapSeed + (($('mapsize') as HTMLSelectElement).value === '1' ? '&map=1' : ''); };
+$('newmap').onclick = () => { const sd = Math.floor(Math.random() * 90000) + 10; location.href = location.pathname + '?seed=' + sd + MAPQ; };
 $('seedtxt').textContent = 'Karta ' + mapSeed;
 const savebtn = $('savebtn'); savebtn.onclick = () => { view.save(); view.ecoV.toast('Partiet sparat'); };
-$('loadbtn').onclick = () => { if (SimView.hasSave()) location.href = location.pathname + '?seed=' + mapSeed + '&load=1'; };
+$('loadbtn').onclick = () => { if (SimView.hasSave()) location.href = location.pathname + '?seed=' + mapSeed + MAPQ + '&load=1'; };
 if (qs.get('load')) view.load();
 if (SimView.hasSave()) { const b = $('contbtn'); b.style.display = 'inline-block'; b.onclick = () => view.load(); }
 $('tipx').onclick = () => { (view as any).tipOff = true; $('tip2').style.display = 'none'; };
-$('again').onclick = () => { location.href = location.pathname + '?start=1&ai=' + view.level + '&p=' + view.persona + '&f=' + view.folks[0] + '&of=' + view.folks[1] + '&seed=' + mapSeed + (view.camp >= 0 ? '&camp=' + view.camp : '') + (view.league && view.camp < 0 ? '&league=1' : ''); };
+$('again').onclick = () => { location.href = location.pathname + '?start=1&ai=' + view.level + '&p=' + view.persona + '&f=' + view.folks[0] + '&of=' + view.folks[1] + '&seed=' + mapSeed + MAPQ + (view.camp >= 0 ? '&camp=' + view.camp : '') + (view.league && view.camp < 0 ? '&league=1' : ''); };
 if (qs.get('stress')) { stressPos = view.stress(parseInt(qs.get('stress')!, 10)); }
 if (qs.get('cam')) { const [x, z, d, y] = qs.get('cam')!.split(',').map(Number); rc.target.set(x, 2.5, z); (rc as any).tT.set(x, 2.5, z); rc.dist = (rc as any).tDist = d; if (y !== undefined) rc.yaw = (rc as any).tYaw = y; rc.introOn = false; }
 setTimeout(() => { $('loading').style.opacity = '0'; setTimeout(() => $('loading').remove(), 900); }, 400);
@@ -222,7 +226,7 @@ applyVol();
 const pm = $('pausemenu');
 function setPause(on: boolean) { view.paused = on; pm.style.display = on ? 'flex' : 'none'; }
 (window as any).__setPause = setPause;
-const restart = () => { if (confirm('Starta om partiet från början? Ej sparade framsteg går förlorade.')) location.href = location.pathname + '?start=1&ai=' + view.level + '&p=' + view.persona + '&f=' + view.folks[0] + '&of=' + view.folks[1] + '&seed=' + mapSeed + (view.camp >= 0 ? '&camp=' + view.camp : '') + (view.league && view.camp < 0 ? '&league=1' : ''); };
+const restart = () => { if (confirm('Starta om partiet från början? Ej sparade framsteg går förlorade.')) location.href = location.pathname + '?start=1&ai=' + view.level + '&p=' + view.persona + '&f=' + view.folks[0] + '&of=' + view.folks[1] + '&seed=' + mapSeed + MAPQ + (view.camp >= 0 ? '&camp=' + view.camp : '') + (view.league && view.camp < 0 ? '&league=1' : ''); };
 const newGame = () => { if (confirm('Avsluta partiet och gå till startmenyn? Spara först om du vill fortsätta senare.')) location.href = location.pathname + '?seed=' + mapSeed; };
 $('pm-resume').onclick = () => setPause(false); $('pm-restart').onclick = restart; $('pm-new').onclick = newGame;
 $('pm-save').onclick = () => { view.save(); view.ecoV.toast('Partiet sparat'); };
@@ -239,5 +243,7 @@ $('tomenu').onclick = () => { location.href = location.pathname + '?seed=' + map
 }
 
 const musEl = $('music'); const applyMus = () => { const on = localStorage.getItem('skiftet.music') !== '0'; sfx.setMusic(on); musEl.textContent = on ? 'Musik på' : 'Musik av'; };
+const narrEl = $('narr'); const applyNarr = () => { narrEl.style.display = narrator.supported() ? '' : 'none'; narrEl.textContent = narrator.on() ? 'Berättarröst på' : 'Berättarröst av'; };
+narrEl.onclick = () => { narrator.set(!narrator.on()); applyNarr(); }; applyNarr();
 musEl.onclick = () => { try { localStorage.setItem('skiftet.music', localStorage.getItem('skiftet.music') === '0' ? '1' : '0'); } catch { /* */ } applyMus(); }; applyMus();
 setInterval(() => { if (!view.started) return; const s = view.sim; let m = 0; if (s.skifte.pending) m = 2; else { for (const b of s.eco.buildings) { if (b.team !== 0 || b.dead || b.kind === 3) continue; for (let i = 0; i < s.count && m === 0; i++) if (s.team[i] === 1 && s.combat.alive[i] && s.type[i] !== 0 && Math.abs(s.x[i] / 256 - b.x) < 24 && Math.abs(s.z[i] / 256 - b.z) < 24) m = 1; if (m) break; } } sfx.setMood(m); }, 1000);

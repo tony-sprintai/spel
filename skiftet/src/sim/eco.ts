@@ -3,6 +3,7 @@ import { FX } from './sim';
 import { genScatter } from '../scatter';
 import { PLACES, FOOT, ENEMY_SITE } from '../world';
 import { BHP } from './combat';
+import { MAP_SIZE } from '../mapsize';
 
 /** Ekonomilagret: resurser, fyndigheter, byggnader, arbetarnas jobb och träningskö. Rent heltal i tillstånd, deterministiskt. */
 export const RES = ['Mat', 'Virke', 'Malm'] as const;
@@ -48,11 +49,11 @@ export class Eco {
     const hub = { x: 4, z: 0 }; const E = this.findEnemySite(); this.enemy = E;
     const dh = (a: { x: number; z: number }, h: { x: number; z: number }) => (a.x - h.x) ** 2 + (a.z - h.z) ** 2;
     const d2 = (a: { x: number; z: number }) => E ? Math.min(dh(a, hub), dh(a, E)) : dh(a, hub);
-    const addTrees = (list: { x: number; z: number }[], kind: NodeKind) => list.forEach((t, idx) => { if (d2(t) < 55 * 55) this.nodes.push({ x: t.x, z: t.z, type: NT_WOOD, kind, idx, amt: 40, alive: true, reach: 2.7, bld: -1 }); });
+    const addTrees = (list: { x: number; z: number }[], kind: NodeKind) => list.forEach((t, idx) => { if (d2(t) < (MAP_SIZE ? 68 : 55) ** 2) this.nodes.push({ x: t.x, z: t.z, type: NT_WOOD, kind, idx, amt: 40, alive: true, reach: 2.7, bld: -1 }); });
     addTrees(sc.cyp, 'cyp'); addTrees(sc.oli, 'oli'); addTrees(sc.pin, 'pin');
-    sc.bus.forEach((t, idx) => { if (d2(t) < 38 * 38) this.nodes.push({ x: t.x, z: t.z, type: NT_MAT, kind: 'bus', idx, amt: 150, alive: true, reach: 1.7, bld: -1 }); });
+    sc.bus.forEach((t, idx) => { if (d2(t) < (MAP_SIZE ? 46 : 38) ** 2) this.nodes.push({ x: t.x, z: t.z, type: NT_MAT, kind: 'bus', idx, amt: 150, alive: true, reach: 1.7, bld: -1 }); });
     const bigRocks = sc.rocks.map((r, idx) => ({ r, idx })).filter(o => o.r.s > 1.2);
-    const pick = (h: { x: number; z: number }) => bigRocks.filter(o => dh(o.r, h) < 70 * 70).sort((a, b) => dh(a.r, h) - dh(b.r, h) || a.idx - b.idx).slice(0, 8);
+    const pick = (h: { x: number; z: number }) => bigRocks.filter(o => dh(o.r, h) < 70 * 70).sort((a, b) => dh(a.r, h) - dh(b.r, h) || a.idx - b.idx).slice(0, MAP_SIZE ? 10 : 8);
     const oreSet = new Map<number, { r: { x: number; z: number; s: number }; idx: number }>(); for (const o of pick(hub)) oreSet.set(o.idx, o); if (E) for (const o of pick(E)) oreSet.set(o.idx, o);
     const ores = [...oreSet.values()].sort((a, b) => a.idx - b.idx);
     for (const o of ores) this.nodes.push({ x: o.r.x, z: o.r.z, type: NT_ORE, kind: 'ore', idx: o.idx, amt: 400, alive: true, reach: o.r.s * 0.85 + 2.2, bld: -1 });
@@ -71,7 +72,7 @@ export class Eco {
   /** Nåbar plats långt från byn där en hel bas ryms. */
   private findEnemySite(): { x: number; z: number } | null { return ENEMY_SITE; }
   private buildEnemyBase(E: { x: number; z: number }) {
-    this.placeBuilding(0, 1, E.x, E.z);
+    for (let r = 0; r < 14 && !this.buildings.some(b => b.team === 1 && b.kind === 0); r += 2) for (let a = 0; a < (r ? 6.3 : 0.1) && !this.buildings.some(b => b.team === 1 && b.kind === 0); a += 0.6) this.placeBuilding(0, 1, Math.round((E.x + Math.cos(a) * r) * 2) / 2, Math.round((E.z + Math.sin(a) * r) * 2) / 2);
     const want = [2, 4, 1, 1, 1, 3, 3];
     for (const kind of want) { let ok = false; for (let r = 9; r < 30 && !ok; r += 2.5) for (let a = 0; a < 6.3 && !ok; a += 0.5) ok = !!this.placeBuilding(kind, 1, Math.round((E.x + Math.cos(a) * r) * 2) / 2, Math.round((E.z + Math.sin(a) * r) * 2) / 2); }
   }
@@ -243,6 +244,7 @@ export class Eco {
   /** Skördefart i procent: Palatsfolkets närhetsbonus när arbetaren är nära det egna Hjärtat. */
   private gatherPct(i: number): number {
     const s = this.sim, t = s.team[i]; if (s.folk[t] === 2) return 114; if (s.folk[t] === 3) return 116; if (s.folk[t] !== 0) return 100;
+    if (s.skifte.sea > 0.4) return 100;   // Palatsfolket tappar sin skördebonus när kartan är Vått
     const h = this.buildings.find(b => b.team === t && b.kind === BK.hearth && !b.dead); if (!h) return 100;
     const dx = s.x[i] / FX - h.x, dz = s.z[i] / FX - h.z; return dx * dx + dz * dz < 20 * 20 ? 120 : 100;
   }

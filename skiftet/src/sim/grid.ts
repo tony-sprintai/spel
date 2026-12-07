@@ -2,13 +2,14 @@ import { heightAt, slopeAt, footprintBlocked, inPond } from '../world';
 import { genScatter } from '../scatter';
 
 export interface Grid { n: number; ox: number; oz: number; blocked: Uint8Array }
-export const GRID_N = 160;   // 160 x 160 rutor, täcker -80..80
+import { GRID_N, HALF } from '../mapsize';
+export { GRID_N };
 
 /** Vatten vid en viss havsnivå: lågt land och dammen, som växer med nivån och krymper när den sjunker. */
 export function isWaterAt(x: number, z: number, sea: number) { return heightAt(x, z) < sea + 0.25 || inPond(x, z, -1.5 + 5 * sea); }
 /** Bygger hinderrutnätet ur världen (vatten, branter, byggnader, träd, stenar). withWater=false ger bara det som inte är vatten. */
 export function buildWorldGrid(withWater = true): Grid {
-  const n = GRID_N, ox = -80, oz = -80;
+  const n = GRID_N, ox = -HALF, oz = -HALF;
   const blocked = new Uint8Array(n * n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = ox + i + 0.5, z = oz + j + 0.5;

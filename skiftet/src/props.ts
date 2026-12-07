@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Builder, mat, cyl, cone, ico, windify, windDepth, boxB } from './geom';
-import { heightAt, slopeAt, pathMask, blocked, inPond, noise, mulberry32, WORLD, PLACES, smoothstep, clamp } from './world';
+import { heightAt, slopeAt, pathMask, blocked, inPond, noise, mulberry32, WORLD, PLAY, PLACES, smoothstep, clamp } from './world';
 import { genScatter } from './scatter';
 import { theme } from './theme';
 
@@ -150,7 +150,7 @@ export function buildProps(scene: THREE.Scene, grassCount: number) {
   const fcols = [0xf3d33a, 0xf7f3e8, 0xb06ad0, 0xe86a5a, 0xf0a030];
   let fi = 0;
   for (let i = 0; i < nf * 6 && fi < nf; i++) {
-    const x = R(-70, 70), z = R(-70, 70), h = heightAt(x, z);
+    const x = R(-PLAY, PLAY), z = R(-PLAY, PLAY), h = heightAt(x, z);
     if (h < 1.2 || h > 7 || blocked(x, z, 0) || inPond(x, z) || pathMask(x, z) > 0.2 || slopeAt(x, z) > 0.6) continue;
     const cl = noise.fbm(x * 0.15 + 5, z * 0.15 - 8, 2); if (cl < 0.12) continue;
     dummy.position.set(x, h - 0.02, z); dummy.rotation.set(0, R(0, 6), 0); const s = R(0.8, 1.5); dummy.scale.set(s, s, s); dummy.updateMatrix();
