@@ -1,3 +1,4 @@
+import { MAP_SIZE } from '../mapsize';
 import type { Sim } from './sim';
 import { FX } from './sim';
 import { BK } from './eco';
@@ -18,7 +19,7 @@ export class Villages {
     for (let k = 0; k < q.length; k++) { const c = q[k], ci = c % n, cj = (c / n) | 0; for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const a = ci + di, b = cj + dj; if (a < 0 || b < 0 || a >= n || b >= n) continue; const t = b * n + a; if (!reach[t] && !g.blocked[t]) { reach[t] = 1; q.push(t); } } }
     const mx = (h0.x + h1.x) / 2, mz = (h0.z + h1.z) / 2, dx = h1.x - h0.x, dz = h1.z - h0.z, len = Math.hypot(dx, dz) || 1, px = -dz / len, pz = dx / len;
     const slots: [number, number][] = [[0, 0.0], [1, -0.28], [1, 0.3], [-1, -0.2], [-1, 0.25]];   // [sidoavstånd, längs linjen]
-    const spots = [[0, 0], [24, -0.24], [-24, 0.24], [24, 0.24], [-24, -0.24]];
+    const sw = MAP_SIZE ? 1.45 : 1; const spots = [[0, 0], [24 * sw, -0.24], [-24 * sw, 0.24], [24 * sw, 0.24], [-24 * sw, -0.24]];
     void slots;
     for (let k = 0; k < 5; k++) {
       let placed = false;

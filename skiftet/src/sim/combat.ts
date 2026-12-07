@@ -24,7 +24,7 @@ const BUILD_DIV = 2;   // vanliga vapen gör hälften mot byggnader
 
 /** Folken skiljer sig i system (se eco.ts, skifte.ts, ai.ts), här bara små procenttal. Index 0 till 3 = A till D. */
 export const FOLK = [
-  { name: 'Palatsfolket', short: 'A', info: 'Bofasta: byggnader nära Hjärtat ger +20 % skörd. Torn, Murbrytare och Pansarvakt. Dåliga mot Vått.', color: 0x3f7fd0 },
+  { name: 'Palatsfolket', short: 'A', info: 'Bofasta: byggnader nära Hjärtat ger +20 % skörd. Torn, Murbrytare och Pansarvakt. Förlorar skördebonusen när havet står högt (Vått).', color: 0x3f7fd0 },
   { name: 'Stäppvandrarna', short: 'B', info: 'Vandrare: Läger som kan packas, starka Ryttare, dubbelt så tidig Skifte-förvarning. Ryttare och Pilryttare.', color: 0x5aa84a },
   { name: 'Hamnstäderna', short: 'C', info: 'Handlare: Marknad växlar resurser (25 % förlust), Hyrlingar för Malm försvinner efter 5 min. Livvakt.', color: 0x9a58c8 },
   { name: 'Havsvandrarna', short: 'D', info: 'Skiftare: Skiften 40 % billigare, +16 % skörd och en tredje variant, Storm. Stormbärare, Vågbrytare och Fyr (ser långt).', color: 0xe0902d },

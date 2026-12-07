@@ -1,4 +1,5 @@
 // Ren data om var träd, buskar och stenar står. Används av både renderaren och simuleringen (hinder).
+import { MAP_SIZE, SCATTER_R, SCATTER_TRIES } from './mapsize';
 import { heightAt, slopeAt, pathMask, blocked, inPond, noise, mulberry32, smoothstep } from './world';
 
 export interface Cand { x: number; z: number; s: number; rot: number; tint: number; type: number }
@@ -18,9 +19,9 @@ export function genScatter(): Scatter {
   const aoList: { x: number; z: number; r: number; a: number }[] = [];
   type Cand2 = Cand;
   const cyp: Cand2[] = [], oli: Cand2[] = [], pin: Cand2[] = [], bus: Cand2[] = [];
-  const tries = 14000;
+  const tries = SCATTER_TRIES;
   for (let i = 0; i < tries; i++) {
-    const x = R(-95, 95), z = R(-95, 95);
+    const x = R(-SCATTER_R, SCATTER_R), z = R(-SCATTER_R, SCATTER_R);
     const h = heightAt(x, z);
     if (h < 0.95 || h > 13) continue;
     if (blocked(x, z, 1.4) || inPond(x, z, -1)) continue;
@@ -50,8 +51,8 @@ export function genScatter(): Scatter {
   }
   // Stenar
   const rocks: { x: number; z: number; s: number; rot: number }[] = [];
-  for (let i = 0; i < 9000 && rocks.length < 420; i++) {
-    const x = R(-100, 100), z = R(-100, 100);
+  for (let i = 0; i < (MAP_SIZE ? 13500 : 9000) && rocks.length < (MAP_SIZE ? 640 : 420); i++) {
+    const x = R(-SCATTER_R - 5, SCATTER_R + 5), z = R(-SCATTER_R - 5, SCATTER_R + 5);
     const h = heightAt(x, z);
     if (h < -0.3 || blocked(x, z, 3.2) || inPond(x, z, -3)) continue;
     const sl = slopeAt(x, z);
