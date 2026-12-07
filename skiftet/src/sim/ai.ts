@@ -3,12 +3,12 @@ import { FX } from './sim';
 import { BK, BCOST, UCOST, NT_MAT, NT_WOOD, NT_ORE, NT_FIELD, FIELD_SLOTS } from './eco';
 
 /** Datorn: spelar med samma regler och kommandon som spelaren, ingen resursfusk. Beslut var period:e tick. */
-export interface AiCfg { name: string; workers: number; wave0: number; waveGrow: number; grace: number; period: number; barracks: number }
+export interface AiCfg { name: string; workers: number; wave0: number; waveGrow: number; grace: number; period: number; barracks: number; armyCap?: number }
 export const LEVELS: AiCfg[] = [
-  { name: 'Lärling', workers: 10, wave0: 9, waveGrow: 2, grace: 20 * 60 * 8, period: 40, barracks: 1 },
-  { name: 'Gesäll', workers: 18, wave0: 14, waveGrow: 3, grace: 20 * 60 * 6, period: 16, barracks: 2 },
+  { name: 'Lärling', workers: 9, wave0: 6, waveGrow: 2, grace: 20 * 60 * 8, period: 40, barracks: 1, armyCap: 7 },
+  { name: 'Gesäll', workers: 20, wave0: 16, waveGrow: 3, grace: 20 * 60 * 5.5, period: 14, barracks: 2, armyCap: 24 },
   { name: 'Mästare', workers: 34, wave0: 24, waveGrow: 6, grace: 20 * 60 * 4, period: 6, barracks: 3 },
-  { name: 'Veteran', workers: 40, wave0: 22, waveGrow: 6, grace: 20 * 60 * 3.5, period: 4, barracks: 4 },
+  { name: 'Veteran', workers: 44, wave0: 26, waveGrow: 6, grace: 20 * 60 * 4.5, period: 4, barracks: 5 },
 ];
 
 /** Personligheter: Vargen pressar tidigt med små vågor, Bonden bygger ekonomi och kommer sent med stora vågor. */
@@ -26,18 +26,18 @@ export class Ai {
   private phase = 0; private stageT = 0; private stuck = new Map<number, { p: number; t: number }>();
   private persona() { const n = this.cfg.name; return n.includes('Bonden') ? 1 : n.includes('Skuggan') ? 2 : n.includes('Förbundaren') ? 3 : 0; }
   /** Skiften: leder när kartan ändras första gången efter 4,5 min och andra efter 9 min; följer annars efter ledaren. */
-  private saving = false; private saveStart = -1; private saveCool = 0; private oreLack = false;
+  private saveCost: number[] = [0, 0, 0]; private saving = false; private saveStart = -1; private saveCool = 0; private oreLack = false;
   private save(c: number[]) {
     const s = this.sim, t = this.team; if (this.saveStart < 0) this.saveStart = s.tick;
-    if (s.tick - this.saveStart > 20 * 60 * 4) { this.saveStart = -1; this.saveCool = s.tick + 20 * 60 * 3; return; }
-    this.saving = true; this.oreLack = s.eco.res[t * 3 + 2] < c[2] + 40;
+    if (s.tick - this.saveStart > 20 * 60 * 6) { this.saveStart = -1; this.saveCool = s.tick + 20 * 60 * 3; return; }
+    this.saving = true; this.saveCost = c; this.oreLack = s.eco.res[t * 3 + 2] < c[2] + 40;
   }
   private skifte() {
     this.saving = false; this.oreLack = false; if (this.sim.tick < this.saveCool) return;
     const s = this.sim, sk = s.skifte, t = this.team; const c = sk.cost(t); if (!c || sk.follow[t] >= 0) return;
     const e = s.eco, afford = [0, 1, 2].every(k => e.res[t * 3 + k] >= c[k] + 40);
     if (sk.level[t] < sk.stage) { if (afford) this.cmd({ type: 'shift', ids: [], kind: 0 }); else this.save(c); return; }
-    const when = 20 * 60 * [4.5, 9, 14, 19][sk.stage] * (s.folk[t] === 3 ? 0.8 : 1); if (s.tick < when) return; if (!afford) { this.save(c); return; } this.saveStart = -1;
+    const when = 20 * 60 * [4.5, 9, 14, 19][sk.stage]; if (s.tick < when) return; if (!afford) { this.save(c); return; } this.saveStart = -1;
     this.cmd({ type: 'shift', ids: [], kind: s.folk[t] === 3 && sk.stage === 2 ? 2 : sk.stage === 0 ? 1 : 1 - (sk.variants[sk.stage - 1] ?? 0) % 2 });
   }
   private cmd(c: Parameters<Sim['command']>[0]) { this.sim.command({ ...c, ai: true, team: this.team }); }
@@ -82,7 +82,7 @@ export class Ai {
     // --- lediga arbetare får jobb
     const total = Math.max(1, ws.length);
     // omfördela: överskott av en resurs och brist på en annan flyttar några arbetare
-    if (ws.length >= 10) for (let k = 0; k < 3; k++) if (res(k) > 650) { let need = -1, lowest = 400; for (let q = 0; q < 3; q++) if (q !== k && res(q) < lowest && !(q === 2 && bars.length === 0)) { lowest = res(q); need = q; }
+    if (ws.length >= 10) for (let k = 0; k < 3; k++) if (res(k) > 250) { let need = -1, lowest = 120; for (let q = 0; q < 3; q++) if (q !== k && res(q) < lowest && !(q === 2 && bars.length === 0)) { lowest = res(q); need = q; }
       if (need >= 0) { const mv = ws.filter(i => { const j = e.job[i]; return (j === 1 || j === 2) && e.jnode[i] >= 0 && (e.nodes[e.jnode[i]].type === k || (k === 0 && e.nodes[e.jnode[i]].type === NT_FIELD)); }).slice(0, 2); const tn = need === 0 ? NT_FIELD : need === 1 ? NT_WOOD : NT_ORE; for (const w of mv) { const nk = e.nearestNode(tn, hx, hz, 70, w); if (nk >= 0) this.cmd({ type: 'gather', ids: [w], node: nk }); } } }
     const want = this.saving ? (this.oreLack ? [0.4, 0.3, 0.3] : [0.4, 0.5, 0.1]) : [0.6, 0.28, 0.12];
     for (const w of idle) {
@@ -99,7 +99,7 @@ export class Ai {
     }
     // --- folkens egna system
     if (home && !building && !this.saving) {
-      if (folk === 0 && e.buildings.filter(b => b.team === t && b.kind === BK.tower && !b.dead).length < Math.min(3, Math.floor(s.tick / (20 * 60 * 3))) && res(1) >= 100 && res(2) >= 60) { const p = this.spot(BK.tower, hx, hz), b = builder(); if (p && b !== undefined) this.cmd({ type: 'build', ids: [b], kind: BK.tower, x: p.x, z: p.z }); }
+      if (folk === 0 && e.buildings.filter(b => b.team === t && b.kind === BK.tower && !b.dead).length < Math.min(1, Math.floor(s.tick / (20 * 60 * 3))) && res(1) >= 100 && res(2) >= 60) { const p = this.spot(BK.tower, hx, hz), b = builder(); if (p && b !== undefined) this.cmd({ type: 'build', ids: [b], kind: BK.tower, x: p.x, z: p.z }); }
       if (folk === 2 && !e.buildings.some(b => b.team === t && b.kind === BK.market && !b.dead) && res(1) >= 140 && ws.length >= 10) { const p = this.spot(BK.market, hx, hz), b = builder(); if (p && b !== undefined) this.cmd({ type: 'build', ids: [b], kind: BK.market, x: p.x, z: p.z }); }
     }
     if (folk === 2 && s.tick % 400 === (t * 60) % 400 && e.buildings.some(b => b.team === t && b.kind === BK.market && b.done && !b.dead)) {
@@ -112,14 +112,15 @@ export class Ai {
     if (folk === 1) { const cp = e.buildings.find(b => b.team === t && b.kind === BK.camp && b.done && !b.dead); if (cp && cp.queue.length < 2 && types[10] < 4 && sol.length >= 8 && afford(UCOST[10]) && e.pop(t) < e.popCap(t) && s.tick > 20 * 60 * 4 && s.tick % 100 === (t * 20) % 100) this.cmd({ type: 'train', ids: [], bld: cp.id, utype: 10 }); }
     if (folk === 3 && home && !building && !this.saving && s.tick > 20 * 60 * 4 && !e.buildings.some(b => b.team === t && b.kind === BK.beacon && !b.dead) && res(1) >= 130 && res(2) >= 50) { const p = this.spot(BK.beacon, hx, hz), b = builder(); if (p && b !== undefined) this.cmd({ type: 'build', ids: [b], kind: BK.beacon, x: p.x, z: p.z }); }
     // --- armé
+    const affordU = (c: number[]) => afford(c) && (!this.saving || [0, 1, 2].every(k => c[k] === 0 || res(k) >= this.saveCost[k] + 40));
     for (const b of bars) {
-      if (!b.done || b.queue.length >= 2 || (this.saving && e.pop(t) > 14)) continue;
+      if (!b.done || b.queue.length >= 2 || sol.length >= (cfg.armyCap ?? 999)) continue;
       const u2 = folk === 0 ? 9 : folk === 3 ? 12 : -1;
-      if (u2 >= 0 && types[u2] < 4 && sol.length >= 8 && afford(UCOST[u2]) && e.pop(t) < e.popCap(t) && s.tick > 20 * 60 * 4) { this.cmd({ type: 'train', ids: [], bld: b.id, utype: u2 }); types[u2]++; continue; }
-      const uq = folk === 0 ? 5 : folk === 1 ? 6 : folk === 3 ? 8 : -1; const ucap = uq === 5 ? 3 : uq === 6 ? 7 : 5;
-      if (uq >= 0 && types[uq] < ucap && sol.length >= 5 && afford(UCOST[uq]) && e.pop(t) < e.popCap(t) && s.tick > 20 * 60 * 3) { this.cmd({ type: 'train', ids: [], bld: b.id, utype: uq }); types[uq]++; continue; }
+      if (u2 >= 0 && types[u2] < 4 && sol.length >= 8 && affordU(UCOST[u2]) && e.pop(t) < e.popCap(t) && s.tick > 20 * 60 * 4) { this.cmd({ type: 'train', ids: [], bld: b.id, utype: u2 }); types[u2]++; continue; }
+      const uq = folk === 0 ? 5 : folk === 1 ? 6 : folk === 3 ? 8 : -1; const ucap = uq === 5 ? 1 : uq === 6 ? 7 : 5;
+      if (uq >= 0 && types[uq] < ucap && sol.length >= 5 && affordU(UCOST[uq]) && e.pop(t) < e.popCap(t) && s.tick > 20 * 60 * 3) { this.cmd({ type: 'train', ids: [], bld: b.id, utype: uq }); types[uq]++; continue; }
       const order = types[1] * 0.5 <= types[2] * 0.83 ? [1, 2, 3] : [2, 1, 3]; if ((this.persona() === 0 || this.persona() === 2) && types[3] < (types[1] + types[2]) * 0.7) order.splice(0, 0, ...order.splice(order.indexOf(3), 1)); else if (types[3] * 5 > (types[1] + types[2] + 3) * 1.5) order.splice(order.indexOf(3), 1);
-      for (const u of order) if (afford(UCOST[u]) && e.pop(t) < e.popCap(t) && (ws.length >= Math.min(cfg.workers, 12) || res(0) > 250)) { this.cmd({ type: 'train', ids: [], bld: b.id, utype: u }); types[u]++; break; }
+      for (const u of order) if (affordU(UCOST[u]) && e.pop(t) < e.popCap(t) && (ws.length >= Math.min(cfg.workers, 12) || res(0) > 250)) { this.cmd({ type: 'train', ids: [], bld: b.id, utype: u }); types[u]++; break; }
     }
     // --- försvar och anfall
     const foes = this.sim.eco.buildings.filter(b => b.team !== t && !b.dead && b.kind !== BK.field);
