@@ -21,7 +21,7 @@ export class Fog {
       for (let k = 0; k < o.length; k += 2) { const i = ci + o[k], j = cj + o[k + 1]; if (i < 0 || j < 0 || i >= n || j >= n) continue; st[j * n + i] = 2; }
     };
     for (let i = 0; i < s.count; i++) if (s.combat.alive[i]) mark(s.team[i], s.x[i] / FX, s.z[i] / FX, SIGHT[s.type[i]]);
-    for (const b of s.eco.buildings) if (!b.dead && b.done && b.kind !== BK.field) mark(b.team, b.x, b.z, b.kind === BK.hearth ? 14 : b.kind === BK.tower ? 13 : 8);
+    for (const b of s.eco.buildings) if (!b.dead && b.done && b.kind !== BK.field) mark(b.team, b.x, b.z, b.kind === BK.hearth ? 14 : b.kind === BK.tower ? 13 : b.kind === BK.beacon ? 24 : 8);
     this.version++;
   }
   at(team: number, wx: number, wz: number) { const g = this.sim.grid, i = Math.floor(wx - g.ox), j = Math.floor(wz - g.oz); if (i < 0 || j < 0 || i >= this.n || j >= this.n) return 0; return this.state[team][j * this.n + i]; }

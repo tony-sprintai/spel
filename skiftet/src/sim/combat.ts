@@ -3,25 +3,31 @@ import { FX } from './sim';
 import { BK } from './eco';
 
 /** Strid: träffpoäng, mål, jakt, attack med nedkylning, dödsfall och byggnadsskada. Heltal och fast ordning. */
-export const HP = [25, 120, 45, 80, 300, 150, 65, 70, 55];
-export const DMG = [3, 8, 7, 9, 14, 6, 8, 9, 11];
+export const HP = [25, 120, 45, 80, 300, 150, 65, 70, 65, 190, 60, 110, 150];
+export const DMG = [3, 8, 7, 9, 14, 6, 8, 9, 11, 8, 6, 10, 9];
 /** Skada mot byggnad per slag där den avviker från hälften av vanlig skada (Murbrytare). */
 export const BDMG: Record<number, number> = { 5: 32 };
-export const RANGE = [1.2, 1.2, 7, 1.2, 1.4, 1.4, 1.2, 1.2, 8.5];
-export const CD = [20, 20, 28, 16, 20, 30, 16, 18, 36];
-export const SIGHT = [8, 9, 11, 11, 10, 8, 12, 8, 11];
+export const RANGE = [1.2, 1.2, 7, 1.2, 1.4, 1.4, 1.2, 1.2, 8.5, 1.4, 6, 1.2, 1.2];
+export const CD = [20, 20, 28, 16, 20, 30, 16, 18, 36, 22, 22, 18, 18];
+export const SIGHT = [8, 9, 11, 11, 10, 8, 12, 8, 11, 8, 12, 9, 10];
 // BONUS[angripare][försvarare]: Hållare mot Löpare, Kastare mot Hållare, Löpare mot Kastare
 export const BONUS: number[][] = [[0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 6, 0, 0, 5, 0, 0], [0, 5, 0, 0, 0, 0, 0, 0, 0], [0, 0, 4, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0],
   [0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 6, 0, 0, 0, 0, 0, 0], [0, 0, 0, 3, 0, 0, 0, 0, 0], [0, 4, 0, 0, 0, 0, 0, 0, 0]];
-export const BHP = [1500, 250, 350, 150, 800, 600, 320, 380];
+for (const r of BONUS) while (r.length < 13) r.push(0);
+while (BONUS.length < 13) BONUS.push(new Array(13).fill(0));
+BONUS[9][6] = 6;    // Pansarvakt mot Ryttare
+BONUS[10][1] = 4;   // Pilryttare mot Hållare
+BONUS[11][2] = 4;   // Livvakt mot Kastare
+BONUS[12][5] = 5; BONUS[12][3] = 3;   // Vågbrytare mot Murbrytare och Löpare
+export const BHP = [1500, 250, 350, 150, 800, 600, 320, 380, 420];
 const BUILD_DIV = 2;   // vanliga vapen gör hälften mot byggnader
 
 /** Folken skiljer sig i system (se eco.ts, skifte.ts, ai.ts), här bara små procenttal. Index 0 till 3 = A till D. */
 export const FOLK = [
-  { name: 'Palatsfolket', short: 'A', info: 'Bofasta: byggnader nära Hjärtat ger +15 % skörd. Torn och Murbrytare. Dåliga mot Vått.', color: 0x3f7fd0 },
-  { name: 'Stäppvandrarna', short: 'B', info: 'Vandrare: Läger som kan packas, snabbare enheter, dubbelt så tidig Skifte-förvarning. Ryttare.', color: 0x5aa84a },
-  { name: 'Hamnstäderna', short: 'C', info: 'Handlare: Marknad växlar resurser (25 % förlust), Hyrlingar för Malm försvinner efter 5 min.', color: 0x9a58c8 },
-  { name: 'Havsvandrarna', short: 'D', info: 'Skiftare: Skiften 25 % billigare och en tredje variant, Storm. Stormbärare.', color: 0xe0902d },
+  { name: 'Palatsfolket', short: 'A', info: 'Bofasta: byggnader nära Hjärtat ger +20 % skörd. Torn, Murbrytare och Pansarvakt. Dåliga mot Vått.', color: 0x3f7fd0 },
+  { name: 'Stäppvandrarna', short: 'B', info: 'Vandrare: Läger som kan packas, starka Ryttare, dubbelt så tidig Skifte-förvarning. Ryttare och Pilryttare.', color: 0x5aa84a },
+  { name: 'Hamnstäderna', short: 'C', info: 'Handlare: Marknad växlar resurser (25 % förlust), Hyrlingar för Malm försvinner efter 5 min. Livvakt.', color: 0x9a58c8 },
+  { name: 'Havsvandrarna', short: 'D', info: 'Skiftare: Skiften 40 % billigare, +16 % skörd och en tredje variant, Storm. Stormbärare, Vågbrytare och Fyr (ser långt).', color: 0xe0902d },
 ];
 export class Combat {
   hp: Int32Array; alive: Uint8Array; tgt: Int32Array; tgtB: Int32Array; cd: Uint8Array; face: Int32Array; auto: Uint8Array; amove: Uint8Array; mvx: Int32Array; mvz: Int32Array;

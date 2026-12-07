@@ -13,20 +13,20 @@ const GT = [14, 16, 18, 20];            // ticks per bärd enhet; råtakt 85, 75
 export const CARRY = 10;
 export const FIELD_SLOTS = 5;
 
-export const BK = { hearth: 0, house: 1, store: 2, field: 3, barracks: 4, tower: 5, camp: 6, market: 7 } as const;
-export const BNAME = ['Hjärta', 'Hus', 'Lager', 'Åker', 'Kasern', 'Torn', 'Läger', 'Marknad'];
+export const BK = { hearth: 0, house: 1, store: 2, field: 3, barracks: 4, tower: 5, camp: 6, market: 7, beacon: 8 } as const;
+export const BNAME = ['Hjärta', 'Hus', 'Lager', 'Åker', 'Kasern', 'Torn', 'Läger', 'Marknad', 'Fyr'];
 /** Folkens egna byggnader: Torn (A), Läger (B), Marknad (C). */
-export const FOLK_BUILD: Record<number, number> = { 5: 0, 6: 1, 7: 2 };
-export const BCOST: number[][] = [[0, 0, 0], [0, 40, 0], [0, 60, 0], [0, 60, 0], [0, 100, 0], [0, 100, 60], [0, 80, 0], [0, 120, 0]];
-export const BTIME = [0, 500, 600, 400, 1000, 700, 600, 700];              // ticks med en byggare
-export const BSIZE: [number, number][] = [[6.6, 5.2], [2.3, 2.2], [4.4, 3.3], [3.0, 2.5], [6.3, 3.5], [2.9, 2.9], [3.6, 3.2], [3.8, 3.0]];
+export const FOLK_BUILD: Record<number, number> = { 5: 0, 6: 1, 7: 2, 8: 3 };
+export const BCOST: number[][] = [[0, 0, 0], [0, 40, 0], [0, 60, 0], [0, 60, 0], [0, 100, 0], [0, 100, 60], [0, 80, 0], [0, 120, 0], [0, 100, 40]];
+export const BTIME = [0, 500, 600, 400, 1000, 700, 600, 700, 600];              // ticks med en byggare
+export const BSIZE: [number, number][] = [[6.6, 5.2], [2.3, 2.2], [4.4, 3.3], [3.0, 2.5], [6.3, 3.5], [2.9, 2.9], [3.6, 3.2], [3.8, 3.0], [2.4, 2.4]];
 export const POP_HOUSE = 8, POP_BASE = 20, POP_MAX = 150;
-export const UCOST: number[][] = [[50, 0, 0], [60, 40, 0], [40, 50, 0], [70, 0, 30], [200, 0, 150], [0, 120, 80], [100, 0, 45], [0, 0, 30], [50, 30, 45]];
-export const UTIME = [300, 400, 400, 440, 800, 700, 480, 200, 520];
-export const UNAMES = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding', 'Murbrytare', 'Ryttare', 'Hyrling', 'Stormbärare'];
+export const UCOST: number[][] = [[50, 0, 0], [60, 40, 0], [40, 50, 0], [70, 0, 30], [200, 0, 150], [0, 100, 60], [125, 0, 65], [0, 0, 30], [50, 30, 45], [70, 20, 30], [115, 0, 65], [0, 0, 70], [40, 50, 30]];
+export const UTIME = [300, 400, 400, 440, 800, 700, 480, 200, 520, 560, 500, 420, 480];
+export const UNAMES = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding', 'Murbrytare', 'Ryttare', 'Hyrling', 'Stormbärare', 'Pansarvakt', 'Pilryttare', 'Livvakt', 'Vågbrytare'];
 export const TRAINS: number[][] = [[0], [], [], [], [1, 2, 3], [], [0, 1, 2], []];
 /** Folkens egna enheter och var de tränas: [byggnadstyp, enhet]. */
-export const FOLK_UNITS: number[][][] = [[[4, 5]], [[4, 6], [6, 6]], [[7, 7]], [[4, 8]]];
+export const FOLK_UNITS: number[][][] = [[[4, 5], [4, 9]], [[4, 6], [6, 6], [6, 10]], [[7, 7], [7, 11]], [[4, 8], [4, 12]]];
 export const HIRE_TICKS = 20 * 60 * 5;   // vilka enheter varje byggnadstyp tränar (per kind)
 const PROG = [0, 10, 17, 23, 28, 32, 36, 40];
 
@@ -130,7 +130,7 @@ export class Eco {
   private orderTo(i: number, x: number, z: number) { this.sim.orderMove([i], x, z); }
   build(ids: number[], kind: number, x: number, z: number) {
     const ws = this.workers(ids); if (!ws.length) return; const team = this.sim.team[ws[0]];
-    if (kind < 1 || kind > 7 || kind === 3 && false) return; if (FOLK_BUILD[kind] !== undefined && FOLK_BUILD[kind] !== this.sim.folk[team]) { this.msg('Inte ditt folks byggnad', team); return; }
+    if (kind < 1 || kind > 8 || kind === 3 && false) return; if (FOLK_BUILD[kind] !== undefined && FOLK_BUILD[kind] !== this.sim.folk[team]) { this.msg('Inte ditt folks byggnad', team); return; }
     const why = this.canPlace(kind, x, z, team); if (why) { this.msg(why, team); return; }
     const lack = this.canAfford(team, BCOST[kind]); if (lack >= 0) { this.msg('För lite ' + RES[lack], team); return; }
     this.pay(team, BCOST[kind], 1);
@@ -242,9 +242,9 @@ export class Eco {
   jbld: Int32Array = new Int32Array(1200);
   /** Skördefart i procent: Palatsfolkets närhetsbonus när arbetaren är nära det egna Hjärtat. */
   private gatherPct(i: number): number {
-    const s = this.sim, t = s.team[i]; if (s.folk[t] === 2) return 110; if (s.folk[t] !== 0) return 100;
+    const s = this.sim, t = s.team[i]; if (s.folk[t] === 2) return 114; if (s.folk[t] === 3) return 116; if (s.folk[t] !== 0) return 100;
     const h = this.buildings.find(b => b.team === t && b.kind === BK.hearth && !b.dead); if (!h) return 100;
-    const dx = s.x[i] / FX - h.x, dz = s.z[i] / FX - h.z; return dx * dx + dz * dz < 20 * 20 ? 115 : 100;
+    const dx = s.x[i] / FX - h.x, dz = s.z[i] / FX - h.z; return dx * dx + dz * dz < 20 * 20 ? 120 : 100;
   }
   private toDrop(i: number) {
     const s = this.sim; const ux = s.x[i] / FX, uz = s.z[i] / FX; const bi = this.dropoffFor(s.team[i], ux, uz);

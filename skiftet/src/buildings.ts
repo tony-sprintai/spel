@@ -416,3 +416,15 @@ export function market() {
   for (let i = 0; i < 3; i++) b.add(cyl(0.3, 0.3, 1.0, 8), mat(-2.8 + i * 0.7, 0.2, 1.5, 1, 1, 1, Math.PI / 2, 0.2 * i, 0), [0x6a4a8a, 0xd9a64a, 0x4a8a7a][i], { grad: [0.2, 1.2, 0.8, 1.15] });
   return b.build();
 }
+
+/** Fyr (Havsvandrarna): smal stentorn med lagfärgad eldskål, syns långt. */
+export function beacon() {
+  const b = new Builder();
+  b.add(cyl(1.3, 1.5, 0.5, 8), mat(0, -0.1, 0), 0x8f8a80, { grad: [-0.1, 0.4, 0.8, 1] });
+  b.add(cyl(0.7, 1.0, 4.2, 8), mat(0, 0.4, 0), 0xe0dccb, { grad: [0.4, 4.6, 0.7, 1.1] });
+  for (const y of [1.4, 2.6]) b.add(cyl(0.74, 0.74, 0.3, 8), mat(0, y, 0), 0x3a6a82, { grad: [y, y + 0.3, 0.9, 1] });
+  b.add(cyl(1.0, 0.8, 0.3, 8), mat(0, 4.6, 0), 0x6a5a48);
+  b.add(cyl(0.9, 0.5, 0.5, 8), mat(0, 4.9, 0), 0x888888, { ...TEAM });
+  b.add(ico(0.55, 1), mat(0, 5.5, 0), 0xffb040, { ...GLOW });
+  return b.build();
+}
