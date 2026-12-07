@@ -17,11 +17,11 @@ export const BK = { hearth: 0, house: 1, store: 2, field: 3, barracks: 4, tower:
 export const BNAME = ['Hjärta', 'Hus', 'Lager', 'Åker', 'Kasern', 'Torn', 'Läger', 'Marknad', 'Fyr'];
 /** Folkens egna byggnader: Torn (A), Läger (B), Marknad (C). */
 export const FOLK_BUILD: Record<number, number> = { 5: 0, 6: 1, 7: 2, 8: 3 };
-export const BCOST: number[][] = [[0, 0, 0], [0, 40, 0], [0, 60, 0], [0, 60, 0], [0, 100, 0], [0, 100, 60], [0, 80, 0], [0, 120, 0], [0, 100, 40]];
+export const BCOST: number[][] = [[0, 0, 0], [0, 40, 0], [0, 60, 0], [0, 60, 0], [0, 100, 0], [0, 100, 60], [0, 110, 0], [0, 120, 0], [0, 100, 40]];
 export const BTIME = [0, 500, 600, 400, 1000, 700, 600, 700, 600];              // ticks med en byggare
 export const BSIZE: [number, number][] = [[6.6, 5.2], [2.3, 2.2], [4.4, 3.3], [3.0, 2.5], [6.3, 3.5], [2.9, 2.9], [3.6, 3.2], [3.8, 3.0], [2.4, 2.4]];
 export const POP_HOUSE = 8, POP_BASE = 20, POP_MAX = 150;
-export const UCOST: number[][] = [[50, 0, 0], [60, 40, 0], [40, 50, 0], [70, 0, 30], [200, 0, 150], [0, 100, 60], [125, 0, 65], [0, 0, 30], [50, 30, 45], [70, 20, 30], [115, 0, 65], [0, 0, 70], [40, 50, 30]];
+export const UCOST: number[][] = [[50, 0, 0], [60, 40, 0], [40, 50, 0], [70, 0, 30], [200, 0, 150], [0, 100, 60], [100, 40, 60], [0, 0, 30], [50, 30, 45], [70, 20, 30], [90, 30, 60], [0, 0, 70], [40, 50, 30]];
 export const UTIME = [300, 400, 400, 440, 800, 700, 480, 200, 520, 560, 500, 420, 480];
 export const UNAMES = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding', 'Murbrytare', 'Ryttare', 'Hyrling', 'Stormbärare', 'Pansarvakt', 'Pilryttare', 'Livvakt', 'Vågbrytare'];
 export const TRAINS: number[][] = [[0], [], [], [], [1, 2, 3], [], [0, 1, 2], []];
@@ -82,7 +82,7 @@ export class Eco {
     this.nodes.push({ x, z, type: NT_FIELD, kind: 'field', idx: b.id, amt: 1 << 28, alive: done, reach: 2.2, bld: b.id });
     return b;
   }
-  popCap(team: number) { let c = POP_BASE; for (const b of this.buildings) if (b.team === team && b.done && !b.dead && b.kind === BK.house) c += POP_HOUSE; else if (b.team === team && b.done && !b.dead && b.kind === BK.camp) c += 6; return Math.min(POP_MAX, c); }
+  popCap(team: number) { let c = POP_BASE; for (const b of this.buildings) if (b.team === team && b.done && !b.dead && b.kind === BK.house) c += POP_HOUSE; else if (b.team === team && b.done && !b.dead && b.kind === BK.camp) c += 4; return Math.min(POP_MAX, c); }
   pop(team: number, withQueue = true) { let n = 0; const s = this.sim; for (let i = 0; i < s.count; i++) if (s.team[i] === team && s.combat.alive[i]) n++; if (withQueue) for (const b of this.buildings) if (b.team === team && !b.dead) n += b.queue.length; return n; }
   nodeOfField(bi: number) { return this.nodes.findIndex(n => n.bld === bi); }
 
