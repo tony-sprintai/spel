@@ -18,7 +18,6 @@ import { RtsCamera } from './camera';
 import { reseed } from './world';
 import { resetScatter } from './scatter';
 import { MAP_SIZE } from './mapsize';
-import { narrator } from './narrator';
 import { heightAt, place, slopeAt, blocked, inPond, PLAY } from './world';
 import { theme } from './theme';
 import { SimView } from './view';
@@ -243,7 +242,5 @@ $('tomenu').onclick = () => { location.href = location.pathname + '?seed=' + map
 }
 
 const musEl = $('music'); const applyMus = () => { const on = localStorage.getItem('skiftet.music') !== '0'; sfx.setMusic(on); musEl.textContent = on ? 'Musik på' : 'Musik av'; };
-const narrEl = $('narr'); const applyNarr = () => { narrEl.style.display = narrator.supported() ? '' : 'none'; narrEl.textContent = narrator.on() ? 'Berättarröst på' : 'Berättarröst av'; };
-narrEl.onclick = () => { narrator.set(!narrator.on()); applyNarr(); }; applyNarr();
 musEl.onclick = () => { try { localStorage.setItem('skiftet.music', localStorage.getItem('skiftet.music') === '0' ? '1' : '0'); } catch { /* */ } applyMus(); }; applyMus();
 setInterval(() => { if (!view.started) return; const s = view.sim; let m = 0; if (s.skifte.pending) m = 2; else { for (const b of s.eco.buildings) { if (b.team !== 0 || b.dead || b.kind === 3) continue; for (let i = 0; i < s.count && m === 0; i++) if (s.team[i] === 1 && s.combat.alive[i] && s.type[i] !== 0 && Math.abs(s.x[i] / 256 - b.x) < 24 && Math.abs(s.z[i] / 256 - b.z) < 24) m = 1; if (m) break; } } sfx.setMood(m); }, 1000);

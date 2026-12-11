@@ -225,6 +225,8 @@ export class EcoView {
       if (e.code in HOT && [...this.v.selected].some(i => this.v.sim.type[i] === 0)) { const k = HOT[e.code]; if (FOLK_BUILD[k] !== undefined && FOLK_BUILD[k] !== this.v.sim.folk[0]) this.toast('Det är inte ditt folks byggnad'); else this.startPlace(k); }
       if (e.code === 'KeyT' && this.selBld >= 0) { const b = this.v.sim.eco.buildings[this.selBld]; const t = TRAINS[b.kind]?.[0]; if (t !== undefined) this.v.sim.command({ type: 'train', ids: [], bld: b.id, utype: t }); }
       if (e.code === 'Period') this.selectIdle();
+      if (e.code === 'Comma') this.selectSoldiers(true);
+      if (e.code === 'Slash' || e.code === 'Minus' || e.code === 'NumpadSubtract') this.selectSoldiers(false);
       this.shiftKeep = e.shiftKey;
     });
     addEventListener('keyup', e => { this.shiftKeep = e.shiftKey; });
@@ -239,6 +241,22 @@ export class EcoView {
       else if (a === 'cancel') this.v.sim.command({ type: 'cancel', ids: [], bld: this.selBld, slot: n });
     });
     $('idle').addEventListener('click', () => this.selectIdle());
+    $('idlesol').addEventListener('click', () => this.selectSoldiers(true));
+    $('allsol').addEventListener('click', () => this.selectSoldiers(false));
+  }
+  /** Mina soldater; idle = bara de som står still utan order och utan mål. */
+  soldiers(idle: boolean) {
+    const s = this.v.sim, c = s.combat, out: number[] = [];
+    for (let i = 0; i < s.count; i++) if (s.team[i] === 0 && c.alive[i] && s.type[i] !== 0 && (!idle || (s.ord[i] === 0 && c.tgt[i] < 0 && c.tgtB[i] < 0))) out.push(i);
+    return out;
+  }
+  private solTap = { t: 0, idle: false };
+  selectSoldiers(idle: boolean) {
+    const ids = this.soldiers(idle); if (!ids.length) { this.toast(idle ? 'Inga lediga soldater' : 'Inga soldater'); return; }
+    this.v.setSelection(ids); this.selBld = -1; const now = performance.now();
+    // lediga soldater: kameran följer med direkt; alla soldater: tryck två gånger för att hoppa dit
+    if (idle || (this.solTap.idle === idle && now - this.solTap.t < 450)) { const o = this.v.centre(ids); if (o) this.v.rc.moveTo(o.x, o.z); }
+    this.solTap = { t: now, idle }; this.toast(`${ids.length} ${idle ? 'lediga soldater' : 'soldater'} valda. Högerklicka där de ska gå.`);
   }
   selectIdle() {
     const ids = this.v.sim.eco.idleWorkers(0); if (!ids.length) { this.toast('Inga lediga arbetare'); return; }
@@ -250,7 +268,8 @@ export class EcoView {
     const idle = eco.idleWorkers(0).length, pop = eco.pop(0, false), cap = eco.popCap(0);
     const rb = `<span class="r r0">${RES[0]} <b>${eco.res[0]}</b></span><span class="r r1">${RES[1]} <b>${eco.res[1]}</b></span><span class="r r2">${RES[2]} <b>${eco.res[2]}</b></span><span class="r rp ${pop >= cap ? 'full' : ''}">Folk <b>${pop}/${cap}</b></span>`;
     if (rb !== this._rb) { $('resvals').innerHTML = rb; this._rb = rb; }
-    this.skHud(); const idl = $('idle'); idl.textContent = `Lediga: ${idle}`; idl.classList.toggle('on', idle > 0);
+    this.skHud(); const idl = $('idle'); idl.innerHTML = `Lediga arbetare ${idle} <kbd>.</kbd>`; idl.classList.toggle('on', idle > 0);
+    const is = this.soldiers(true).length, as = this.soldiers(false).length; const se = $('idlesol'); se.innerHTML = `Lediga soldater ${is} <kbd>,</kbd>`; se.classList.toggle('on', is > 0); $('allsol').innerHTML = `Alla soldater ${as} <kbd>-</kbd>`;
     if (this.v.selected.size && this.selBld >= 0) this.selBld = -1;
     const b = this.selBld >= 0 ? eco.buildings[this.selBld] : null;
     const hasW = [...this.v.selected].some(i => sim.type[i] === 0);

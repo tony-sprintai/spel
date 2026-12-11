@@ -6,7 +6,6 @@ import { VillageView } from './villageview';
 import { RtsCamera } from './camera';
 import { heightAt, place, inPond, PLAY } from './world';
 import { HALF, MAP_SIZE } from './mapsize';
-import { narrator } from './narrator';
 import { theme } from './theme';
 import { EcoView } from './ecoview';
 import { FogView, CombatView } from './combatview';
@@ -94,7 +93,7 @@ export class SimView {
   visible(i: number) { return this.sim.combat.alive[i] === 1 && (this.sim.team[i] === 0 || this.sim.fog.at(0, this.sim.wx(i), this.sim.wz(i)) === 2); }
 
   // --- spara och ladda: simen är deterministisk, så ett sparat parti är nivå, tick och spelarens kommandon
-  private spokenStep = -1; private saveT = 0; private tipsT = 0; private tipOff = false; private tutIdx = 0; private replay: { tick: number; cmds: any[]; i: number } | null = null;
+  private saveT = 0; private tipsT = 0; private tipOff = false; private tutIdx = 0; private replay: { tick: number; cmds: any[]; i: number } | null = null;
   save() { try { localStorage.setItem('skiftet.save', JSON.stringify({ v: 4, map: MAP_SIZE, camp: this.camp, league: this.league, folks: this.folks, seed: (window as any).__seed, level: this.level, persona: this.persona, tick: this.sim.tick, log: this.sim.log.filter(c => !c.ai) })); } catch { /* fullt lager */ } }
   static hasSave() { try { return !!localStorage.getItem('skiftet.save'); } catch { return false; } }
   load() {
@@ -127,10 +126,10 @@ export class SimView {
       ['Skifte: ändra kartan med Skifte-knappen uppe i mitten. Vått eller Torrt, du har en minuts förvarning.', P(c => c.type === 'shift')],
     ];
     while (this.tutIdx < steps.length && steps[this.tutIdx][1]()) this.tutIdx++;
-    if (this.tutIdx < steps.length && s.tick < 20 * 60 * 25) { el.style.display = 'block'; $('tip2txt').textContent = `Steg ${this.tutIdx + 1} av ${steps.length}: ${steps[this.tutIdx][0]}`; if (this.spokenStep !== this.tutIdx) { this.spokenStep = this.tutIdx; narrator.say(steps[this.tutIdx][0]); } return; }
+    if (this.tutIdx < steps.length && s.tick < 20 * 60 * 25) { el.style.display = 'block'; $('tip2txt').textContent = `Steg ${this.tutIdx + 1} av ${steps.length}: ${steps[this.tutIdx][0]}`; return; }
     let t = '';
     if (s.tick < 20 * 90 && !this.sim.log.some(c => c.type === 'gather' && !c.ai && c.tick > 5)) t = 'Markera arbetare (vänsterklick eller dra en ruta) och högerklicka på en bärbuske, ett träd eller en åker för att samla.';
-    else if (idle > 0 && s.tick > 20 * 20) t = `${idle} arbetare står stilla. Tryck på Lediga uppe i mitten, eller punkt, och ge dem något att göra.`;
+    else if (idle > 0 && s.tick > 20 * 20) t = `${idle} arbetare står stilla. Tryck på Lediga arbetare uppe i mitten, eller punkt, och ge dem något att göra.`;
     else if (!s.log.some(c => c.type === 'train' && !c.ai)) t = 'Klicka på Hjärtat och träna fler arbetare, eller tryck T när Hjärtat är markerat.';
     else if (pop + 3 >= cap) t = 'Folkgränsen närmar sig. Markera arbetare och bygg ett Hus med H.';
     else if (!e.buildings.some(b => b.team === 0 && b.id >= 11 && b.kind === 2) && s.tick > 20 * 150) t = 'Bygg ett Lager (L) nära skogen eller åkrarna så att arbetarna går kortare.';
@@ -161,7 +160,7 @@ export class SimView {
     this.applyColors(); this.sim.ais.push(new Ai(this.sim, 1, cfg)); this.started = true; $('menu').style.display = 'none';
     if (brief) {
       $('brieftitle').textContent = `Uppdrag ${i + 1} av ${MISSIONS.length}: ${m.name}`; $('briefbody').innerHTML = m.intro.map(t => `<p>${t}</p>`).join('') + `<p class="goal">Mål: ${m.goalText}</p><p class="sub">${m.tip}</p>`;
-      $('brief').style.display = 'flex'; this.paused = true; narrator.say(m.name + '. ' + m.intro.join(' ') + ' Mål: ' + m.goalText); $('briefgo').onclick = () => { $('brief').style.display = 'none'; this.paused = false; narrator.stop(); };
+      $('brief').style.display = 'flex'; this.paused = true; $('briefgo').onclick = () => { $('brief').style.display = 'none'; this.paused = false; };
     }
   }
   private goalT = 0;
@@ -251,7 +250,8 @@ export class SimView {
   private boxSelect(x0: number, y0: number, x1: number, y1: number, add: boolean) {
     const lx = Math.min(x0, x1), hx = Math.max(x0, x1), ly = Math.min(y0, y1), hy = Math.max(y0, y1); const o = { x: 0, y: 0 }; const ids: number[] = [];
     for (let i = 0; i < this.sim.count; i++) { if (this.sim.team[i] !== 0 || !this.visible(i)) continue; if (!this.screenOf(i, o)) continue; if (o.x >= lx && o.x <= hx && o.y >= ly && o.y <= hy) ids.push(i); }
-    this.setSelection(ids, add);
+    // fångar rutan både arbetare och soldater väljs bara soldaterna (Alt behåller alla)
+    const sol = ids.filter(i => this.sim.type[i] !== 0); this.setSelection(sol.length && !this.altKeep ? sol : ids, add);
   }
   command(px: number, py: number) {
     if (!this.selected.size && this.ecoV.selBld < 0) return;
@@ -272,13 +272,15 @@ export class SimView {
     this.sim.command({ type: 'move', ids: [...this.selected].sort((a, b) => a - b), x, z });
     this.marker.position.set(x, heightAt(x, z) + 0.1, z); this.markerT = 0; this.marker.visible = true;
   }
+  altKeep = false;
+  private rdown: { x: number; y: number } | null = null;
   private groupKey(n: number) { return 'g' + n; }
   private bind() {
     const c = this.canvas;
     c.addEventListener('mousedown', e => {
       if (e.button === 0 && this.amoveMode) { const g = this.rc.groundAt(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1)); this.amoveMode = false; this.canvas.style.cursor = ''; const sol = [...this.selected].filter(i => this.sim.type[i] !== 0); if (g && sol.length) { this.sim.command({ type: 'move', ids: sol, x: g.x, z: g.z, amove: true }); this.flash(g.x, g.z); } return; }
       if (e.button === 0) { if (this.ecoV.tryPlace()) return; this.down = { x: e.clientX, y: e.clientY, shift: e.shiftKey }; this.boxing = false; }
-      else if (e.button === 2) { this.command(e.clientX, e.clientY); }
+      else if (e.button === 2) { this.rdown = { x: e.clientX, y: e.clientY }; }
     });
     addEventListener('mousemove', e => {
       if (e.target === this.canvas) this.ecoV.hover(e.clientX, e.clientY);
@@ -290,9 +292,10 @@ export class SimView {
       }
     });
     addEventListener('mouseup', e => {
+      if (e.button === 2 && this.rdown) { const r = this.rdown; this.rdown = null; if (!this.rc.wasDrag && Math.hypot(e.clientX - r.x, e.clientY - r.y) <= 7) this.command(e.clientX, e.clientY); return; }
       if (e.button === 0 && this.down) {
         const d = this.down; this.down = null; this.box.style.display = 'none';
-        if (this.boxing) this.boxSelect(d.x, d.y, e.clientX, e.clientY, d.shift);
+        this.altKeep = e.altKey; if (this.boxing) this.boxSelect(d.x, d.y, e.clientX, e.clientY, d.shift);
         else {
           const id = this.pick(e.clientX, e.clientY); const now = performance.now();
           if (id >= 0 && this.sim.team[id] === 0 && now - this.lastTap.t < 380 && this.lastTap.id >= 0 && this.sim.type[this.lastTap.id] === this.sim.type[id]) {
@@ -338,7 +341,7 @@ export class SimView {
   selSig() { const cnt = [0, 0, 0, 0, 0]; for (const i of this.selected) cnt[this.sim.type[i]]++; return cnt; }
   renderUnitPanel(el: HTMLElement, extra: string) {
     const cnt = this.selSig();
-    if (!this.selected.size) { el.innerHTML = '<div class="empty">Dra en ruta eller klicka på dina enheter eller byggnader. Högerklick flyttar, samlar eller hjälper till att bygga.<br><small>Tangenter: X stopp · C anfallsmarsch · H hus · L lager · G åker · K kasern · T träna · . lediga · Ctrl+1..9 grupper · mittenknapp panorera · WASD · Q/E vrid</small></div>'; return; }
+    if (!this.selected.size) { el.innerHTML = '<div class="empty">Dra en ruta eller klicka på dina enheter eller byggnader. Högerklick flyttar, samlar eller hjälper till att bygga. En ruta över både arbetare och soldater väljer bara soldaterna (håll Alt för alla).<br><small>Tangenter: X stopp · C anfallsmarsch · H hus · L lager · G åker · K kasern · T träna · , lediga soldater · . lediga arbetare · - alla soldater · Ctrl+1..9 grupper · håll höger och dra för att flytta kartan · WASD · Q/E vrid</small></div>'; return; }
     let h = `<div class="tot">${this.selected.size} markerade</div><div class="chips">`;
     for (let t = 0; t < 9; t++) if (cnt[t]) h += `<span class="chip t${t}">${cnt[t]} ${NAMES[t]}</span>`;
     const hasSol = [...this.selected].some(i => this.sim.type[i] !== 0);

@@ -8,19 +8,20 @@ export class RtsCamera {
   target = new THREE.Vector3(2, 2.5, 4);
   yaw = 0.0; pitch = 0.92; dist = 52;
   private tT = new THREE.Vector3(2, 2.5, 4); private tYaw = 0.0; private tDist = 52;
-  private keys = new Set<string>(); private drag = false; private lx = 0; private ly = 0;
+  private keys = new Set<string>(); private drag = false; private rpend: { x: number; y: number } | null = null; wasDrag = false; private lx = 0; private ly = 0;
   mouse = new THREE.Vector2(0, 0); px = 0; py = 0; edge = true; intro = 0; introOn = false; width = 1; height = 1; inside = false;
   private ray = new THREE.Raycaster();
   constructor(private el: HTMLElement) {
     this.cam = new THREE.PerspectiveCamera(38, 1, 0.5, 900);
     addEventListener('keydown', e => { if ((e.target as HTMLElement).tagName === 'INPUT') return; this.keys.add(e.code); if (e.code === 'Space') this.introOn = false; if (e.code === 'Home') { this.tT.set(2, 2.5, 4); this.tYaw = 0; this.tDist = 52; } });
     addEventListener('keyup', e => this.keys.delete(e.code));
-    el.addEventListener('mousedown', e => { if (e.button === 1) { this.drag = true; this.lx = e.clientX; this.ly = e.clientY; e.preventDefault(); this.introOn = false; } });
-    addEventListener('mouseup', () => { this.drag = false; });
+    el.addEventListener('mousedown', e => { if (e.button === 2) { this.rpend = { x: e.clientX, y: e.clientY }; this.wasDrag = false; } if (e.button === 1) { this.drag = true; this.lx = e.clientX; this.ly = e.clientY; e.preventDefault(); this.introOn = false; } });
+    addEventListener('mouseup', () => { if (this.drag) this.el.style.cursor = ''; this.drag = false; this.rpend = null; });
     el.addEventListener('contextmenu', e => e.preventDefault());
     el.addEventListener('mouseenter', () => this.inside = true); el.addEventListener('mouseleave', () => this.inside = false);
     addEventListener('mousemove', e => {
       this.mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); this.px = e.clientX; this.py = e.clientY;
+      if (this.rpend && !this.drag && Math.hypot(e.clientX - this.rpend.x, e.clientY - this.rpend.y) > 7) { this.drag = true; this.wasDrag = true; this.lx = e.clientX; this.ly = e.clientY; this.introOn = false; this.el.style.cursor = 'grabbing'; }
       if (this.drag) {
         const k = this.tDist * 0.0016, dx = e.clientX - this.lx, dy = e.clientY - this.ly; this.lx = e.clientX; this.ly = e.clientY;
         if (e.shiftKey) this.tYaw -= dx * 0.005; else this.pan(-dx * k, -dy * k);
