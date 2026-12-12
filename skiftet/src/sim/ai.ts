@@ -1,3 +1,4 @@
+import { price, protects } from './harbor';
 import type { Sim } from './sim';
 import { FX } from './sim';
 import { BK, BCOST, UCOST, NT_MAT, NT_WOOD, NT_ORE, NT_FIELD, FIELD_SLOTS } from './eco';
@@ -69,6 +70,33 @@ export class Ai {
     for (let r = 9; r < 34; r += 2.5) for (let a = 0; a < 6.3; a += 0.45) { const x = Math.round((hx + Math.cos(a) * r) * 2) / 2, z = Math.round((hz + Math.sin(a) * r) * 2) / 2; if (!e.canPlace(kind, x, z, this.team)) return { x, z }; }
     return null;
   }
+  private shipping() {
+    const s = this.sim, t = this.team, p = s.harbor.ports[t];
+    if (!p || s.tick < 20 * (this.persona() === 0 ? 50 : 18) || !this.due('harbor', 80)) return;
+    const wood = s.eco.res[t * 3 + 1], food = s.eco.res[t * 3], ore = s.eco.res[t * 3 + 2];
+    const order = (kind: number) => this.cmd({ type:'harbor', ids:[], kind });
+    const build = (k: number, keep = 35) => {
+      if (s.harbor.reason(t, k) || wood < price(s,t,k) + keep) return false;
+      order(k); return true;
+    };
+    if (!p.done[0]) { if (!this.saving) build(0); return; }
+    const sk = s.skifte;
+    const change = sk.revealed(t) ? sk.pending!.variant : -1;
+    const sea = sk.sea + (change === 0 ? 1.5 : change === 1 ? -1.2 : 0);
+    if (!protects(p,sea) && !p.done[6] && build(s.folk[t]===3 && sea<=1.5 ? 5 : 6, 0)) return;
+    if (sea < 0 && !p.done[4] && build(4, 0)) return;
+    if (p.pledge===1 && !s.harbor.reason(t,8)) { order(8); return; }
+    if (food<35 && p.order) { order(11); return; }
+    if (food>95) {
+      const want = ore<100 && wood>130 ? 2 : 1;
+      if (p.order!==want) { order(want+8); return; }
+    }
+    if (this.saving || p.blocked || p.cut) return;
+    if (!p.pledge && food>170 && p.work!==6 && protects(p,sk.sea) && (sk.sea>=0 || p.done[4])) { order(7); return; }
+    if (!p.done[1] && build(1)) return;
+    if (this.persona()!==0 && !p.done[4] && build(4,130)) return;
+    if (p.done[4] && !p.done[3]) build(3,180);
+  }
   step() {
     const s = this.sim, e = s.eco, t = this.team, cfg = this.cfg;
     if ((s.tick + t * 3) % cfg.period !== 0) return;
@@ -78,6 +106,7 @@ export class Ai {
       if (kind !== undefined) this.cmd({ type: 'research', ids: [], kind });
     }
     this.skifte();
+    this.shipping();
     const hearth = e.buildings.find(b => b.team === t && b.kind === BK.hearth && b.done && !b.dead);
     const res = (k: number) => e.res[t * 3 + k];
     const afford = (c: number[]) => res(0) >= c[0] && res(1) >= c[1] && res(2) >= c[2];
@@ -159,6 +188,17 @@ export class Ai {
     let threat = -1; const mine = e.buildings.filter(b => b.team === t && !b.dead && b.kind !== BK.field); if (mine.length) for (let i = 0; i < s.count && threat < 0; i++) { if (s.team[i] === t || !s.combat.alive[i] || s.fog.at(t, s.wx(i), s.wz(i)) !== 2) continue; for (const b of mine) if (Math.hypot(s.x[i] / FX - b.x, s.z[i] / FX - b.z) < 18) { threat = i; break; } }
     const free = sol.filter(i => s.combat.tgt[i] < 0 && s.combat.tgtB[i] < 0 && s.ord[i] !== 2);
     if (threat >= 0) { const ids = free.filter(i => !s.combat.amove[i] || s.ord[i] === 0); if (ids.length) this.cmd({ type: 'move', ids, x: s.x[threat] / FX, z: s.z[threat] / FX, amove: true }); return; }
+    const port=s.harbor.ports[t], rival=s.harbor.ports[1-t];
+    if (port?.blocked && free.length && this.due('relief',180)) {
+      this.cmd({type:'move',ids:free.slice(0,6),x:port.x+5,z:port.z+3,amove:true}); return;
+    }
+    // Kustlägen är allmänt kända. Endast en synlig kaj får utlösa en riktad räd.
+    if (rival && this.persona()===2 && s.tick>=cfg.grace && free.length>=5 && this.due('harborScout',1100)) {
+      const seen=s.fog.at(t,rival.x+3,rival.z)===2;
+      if (!seen || rival.done[0]) {
+        this.cmd({type:'move',ids:free.slice(0,seen?5:3),x:rival.x+5,z:rival.z+3,amove:true}); return;
+      }
+    }
     if (!foes.length && s.tick >= cfg.grace && free.length && this.due('scout', 400)) {
       const start = s.eco.startSites[1 - t];
       if (start) {

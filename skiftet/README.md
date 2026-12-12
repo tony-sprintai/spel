@@ -14,6 +14,16 @@ Välj **Lär dig spela** för första kampanjuppdraget. Knappen **Visa på karta
 - Förhandsgranska Vått och Torrt med pekaren. Minikartan visar förändrad strandlinje och röda ringar runt egna byggnader som riskerar att rasa. Varje inlärt Skifte ger ett permanent forskningsval. Varje inriktning har två steg.
 - Förbundsseger kräver minst tre byar med minst 50 procent trohet i fem minuter i sträck. Att försörja en by kostar 60 mat och sedan 20 mat per minut.
 
+## Sjöfart i fria matcher och kampanjen
+
+Börja med **Salthamnsleden** för att lära dig handeln. Behåll ditt Hjärta, håll löftet till Fyrön och ta emot två laster efter högvattnet vid tre minuter. I fria matcher är sjöfarten valfri. Hamnen och armén använder samma förråd.
+
+- Tryck **J** eller välj **Hamn**. Varje lag har en bestämd hamnplats på västkusten. Välj **Visa kaj** och bygg kajen. Färjan hämtar automatiskt virke eller malm för 10 mat per resa. Du kan pausa nya resor och låta fisket fortsätta.
+- Ge Fyrön ett löfte och skicka 60 mat inom 90 sekunder för billigare byggen och större laster. Ett brutet löfte försämrar villkoren.
+- Flytta lagret eller bygg vall inför högvatten. Gräv kanal för att fortsätta handeln vid lågvatten och korta resan från 30 till 20 sekunder. En högbro över kanalen kan användas av båda arméerna.
+- Håll landvägen till basen öppen. Om angriparna har minst två fler soldater än försvararna inom tio rutor från hamnen stannar både fiske och leveranser. När blockaden bryts fortsätter färjan med samma last.
+- Välj **Fiendens hamn** för att hitta motståndarens hamnplats. Siktdimman gäller fortfarande. **Till basen** flyttar tillbaka kameran. Växla speltempo med **1×**, **2×** och **4×**.
+
 ## Kustkampanjen · Den sista färjan
 
 Öppna **Den sista färjan** från huvudmenyn eller lägg till `?coast=1` i adressen. Läget har egen ekonomi, karta och egna folkförmågor. Styr hela byns arbete och investeringar. Den vanliga arméstyrningen finns kvar i grundspelet.

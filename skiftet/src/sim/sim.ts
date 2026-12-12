@@ -1,3 +1,4 @@
+import { Harbors } from './harbor';
 import { Research } from './research';
 import type { Grid } from './grid';
 import { Eco } from './eco';
@@ -16,7 +17,7 @@ export type UType = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;   // 0
 export const SPEED = [1.4, 1.7, 1.9, 2.8, 1.9, 1.3, 3.3, 2.5, 1.8, 1.5, 3.2, 2.2, 1.9];
 export const TYPE_NAMES = ['worker', 'holder', 'slinger', 'runner', 'chief'] as const;
 
-export interface Cmd { type: 'move' | 'stop' | 'gather' | 'build' | 'assist' | 'train' | 'cancel' | 'rally' | 'attack' | 'shift' | 'trade' | 'pack' | 'feed' | 'research'; ids: number[]; append?: boolean; formation?: number; x?: number; z?: number; node?: number; kind?: number; bld?: number; utype?: number; slot?: number; target?: number; tbld?: number; amove?: boolean; ai?: boolean; team?: number }
+export interface Cmd { type: 'move' | 'stop' | 'gather' | 'build' | 'assist' | 'train' | 'cancel' | 'rally' | 'attack' | 'shift' | 'trade' | 'pack' | 'feed' | 'research' | 'harbor'; ids: number[]; append?: boolean; formation?: number; x?: number; z?: number; node?: number; kind?: number; bld?: number; utype?: number; slot?: number; target?: number; tbld?: number; amove?: boolean; ai?: boolean; team?: number }
 export interface LoggedCmd extends Cmd { tick: number }
 
 interface Flow { dir: Uint8Array; cost: Int32Array; key: number }
@@ -34,6 +35,7 @@ export function expand<T extends Int32Array | Uint8Array | Uint16Array>(a: T, si
 
 export class Sim {
   research = new Research(this);
+  harbor = new Harbors(this);
   tick = 0; count = 0; cap: number;
   x: Int32Array; z: Int32Array; px: Int32Array; pz: Int32Array; vx: Int32Array; vz: Int32Array;
   tx: Int32Array; tz: Int32Array; type: Uint8Array; team: Uint8Array; ord: Uint8Array; flowId: Int32Array; stall: Uint16Array; los: Uint8Array; lx: Int32Array; lz: Int32Array;
@@ -88,7 +90,7 @@ export class Sim {
     const put = (team: number, cx: number, cz: number) => army.forEach((t, k) => { const c = this.cellOf(cx - 4 + (k % 5) * 1.6, cz + Math.floor(k / 5) * 1.6); const cell = this.nearestFree(c.i, c.j); this.spawn(t, team, this.grid.ox + (cell % this.grid.n) + 0.5, this.grid.oz + ((cell / this.grid.n) | 0) + 0.5); });
     put(0, mine.x + Math.sin(-0.4) * 8.5, mine.z + Math.cos(-0.4) * 8.5);
     if (theirs) put(1, theirs.x, theirs.z + 9);
-    e.autoStart(0); e.autoStart(1);
+    e.autoStart(0); e.autoStart(1); this.harbor.setup();
   }
   setupVillage() { this.eco.setupWorld(cosA, sinA); }
   // Stabila enhets-id:n även när en lång match passerar den första allokeringen.
@@ -198,7 +200,13 @@ export class Sim {
       if (!queue.length) this.routes.delete(i);
     }
   }
+  relocateBlocked() {
+    const s = this, e = s.eco, g = s.grid, n = g.n;
+    // enheter som hamnat i vatten flyttas till närmaste torra ruta
+    for (let i = 0; i < s.count; i++) { if (!s.combat.alive[i]) continue; if (s.blockedFx(s.x[i], s.z[i])) { const c = s.cellOf(s.x[i] / FX, s.z[i] / FX); const cell = s.freeCell(c.i, c.j); s.x[i] = s.px[i] = (g.ox + (cell % n) + 0.5) * FX | 0; s.z[i] = s.pz[i] = (g.oz + ((cell / n) | 0) + 0.5) * FX | 0; s.ord[i] = 0; e.clear(i); } }
+  }
   private applyCmd(c: Cmd) {
+    if (c.type === 'harbor') { this.harbor.act(c.team ?? 0, c.kind ?? -1); return; }
     const e = this.eco;
     if (c.type === 'research') { this.research.choose(c.team ?? 0, c.kind!); return; }
     if (c.type === 'shift') { this.skifte.start(c.team ?? 0, c.kind ?? 0); return; }
@@ -255,7 +263,7 @@ export class Sim {
     // kommandon
     if (this.queue.length) { for (const c of this.queue) { this.log.push({ ...c, tick: this.tick }); this.dispatch(c); } this.queue.length = 0; }
     if (this.routes.size) this.advanceRoutes();
-    this.eco.step(); this.combat.step(); this.skifte.step(); this.villages.step(); if (this.tick % 4 === 0) this.fog.step();
+    this.eco.step(); this.combat.step(); this.skifte.step(); this.harbor.step(); this.villages.step(); if (this.tick % 4 === 0) this.fog.step();
     if (this.winner < 0) { for (const a of this.ais) a.step(); if (this.tick % 20 === 7) this.checkEnd(); }
     const n = this.grid.n, g = this.grid, cnt = this.count;
     // spatialt rutnät (2x2-rutor)
@@ -345,7 +353,7 @@ export class Sim {
     let h = 0x811c9dc5;
     const mix = (v: number) => { h ^= v & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 8) & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 16) & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 24) & 0xff; h = Math.imul(h, 16777619); };
     for (const levels of this.research.levels) levels.forEach(mix);
-    mix(this.folk[0] * 4 + this.folk[1]); mix(this.tick); mix(this.count); mix(this.winner); this.eco.hash(mix); this.combat.hash(mix); this.fog.hash(mix); this.skifte.hash(mix); this.villages.hash(mix);
+    mix(this.folk[0] * 4 + this.folk[1]); mix(this.tick); mix(this.count); mix(this.winner); this.eco.hash(mix); this.combat.hash(mix); this.fog.hash(mix); this.skifte.hash(mix); this.villages.hash(mix); this.harbor.hash(mix);
     for (let i = 0; i < this.count; i++) { mix(this.x[i]); mix(this.z[i]); mix(this.ord[i]); mix(this.tx[i]); mix(this.tz[i]); }
     return h >>> 0;
   }

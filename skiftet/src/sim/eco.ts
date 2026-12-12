@@ -128,8 +128,12 @@ export class Eco {
     const [hw, hd] = BSIZE[kind]; const s = this.sim, g = s.grid;
     for (const b of this.buildings) { if (b.dead) continue; if (b.kind === BK.field && kind !== BK.field) continue; const ex = Math.abs(x - b.x) - (hw + b.hw), ez = Math.abs(z - b.z) - (hd + b.hd); if (b.c === 1 && ex < 0.2 && ez < 0.2) return 'Något står i vägen'; if (b.c !== 1 && Math.hypot(x - b.x, z - b.z) < b.hw + b.hd + Math.max(hw, hd) * 0.5) return 'Något står i vägen'; }
     const i0 = Math.floor(x - hw - 0.2 - g.ox), i1 = Math.floor(x + hw + 0.2 - g.ox), j0 = Math.floor(z - hd - 0.2 - g.oz), j1 = Math.floor(z + hd + 0.2 - g.oz);
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { if (i < 0 || j < 0 || i >= g.n || j >= g.n || g.blocked[j * g.n + i]) return 'Marken går inte att bygga på'; }
-    for (let i = 0; i < s.count; i++) { if (!s.combat.alive[i]) continue; const ux = s.x[i] / FX, uz = s.z[i] / FX; if (Math.abs(ux - x) < hw + 0.5 && Math.abs(uz - z) < hd + 0.5) return 'Något står i vägen'; }
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { if (i < 0 || j < 0 || i >= g.n || j >= g.n || g.blocked[j * g.n + i] || s.harbor.reserved(g.ox+i+.5,g.oz+j+.5)) return 'Marken går inte att bygga på'; }
+    for (let i = 0; i < s.count; i++) { if (!s.combat.alive[i]) continue; const ux = s.x[i] / FX, uz = s.z[i] / FX; const col = Math.floor(ux - g.ox), row = Math.floor(uz - g.oz);
+      // En byggnad spärrar även de delar av yttersta rutan som ligger utanför modellen.
+      if ((Math.abs(ux - x) < hw + 0.5 && Math.abs(uz - z) < hd + 0.5) ||
+          (kind !== BK.field && col >= i0 && col <= i1 && row >= j0 && row <= j1)) return 'Något står i vägen';
+    }
     void team; return null;
   }
   private stamp(b: Bld) {

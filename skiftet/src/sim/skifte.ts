@@ -1,3 +1,4 @@
+import { MISSIONS } from './missions';
 import type { Sim } from './sim';
 import { FX } from './sim';
 import { isWaterAt } from './grid';
@@ -26,6 +27,7 @@ export class Skifte {
     if (this.base) return; const g = this.sim.grid, n = g.n; this.base = g.terrain ?? g.blocked.slice(); this.water = new Uint8Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) this.water[j * n + i] = isWaterAt(g.ox + i + 0.5, g.oz + j + 0.5, 0) ? 1 : 0;
     this.initWater = this.water.slice();
+    if(g.water)this.water=g.water;
   }
   cost(team: number): number[] | null {
     const c = this.cost0(team);
@@ -42,6 +44,7 @@ export class Skifte {
   threatened(variant: number, x: number, z: number) {
     if (variant !== 0) return false;
     const cx = Math.floor(x) + 0.5, cz = Math.floor(z) + 0.5;
+    if(this.sim.harbor.channel(cx,cz))return false;
     return !isWaterAt(cx, cz, this.sea) && isWaterAt(cx, cz, this.nextSea(variant));
   }
   forecast(variant: number) {
@@ -49,11 +52,13 @@ export class Skifte {
     const delta = new Int8Array(g.n * g.n);
     for (let k = 0; k < delta.length; k++) {
       const x = g.ox + k % g.n + 0.5, z = g.oz + Math.floor(k / g.n) + 0.5;
+      if(this.sim.harbor.channel(x,z))continue;
       delta[k] = Number(isWaterAt(x, z, sea)) - Number(isWaterAt(x, z, this.sea));
     }
     return delta;
   }
   private cost0(team: number): number[] | null {
+    if (this.sim.scn && MISSIONS[this.sim.scn.idx]?.goal === 'harbor') return null;
     const lv = this.level[team];
     if (lv >= MAXL) return null;
     if (lv === this.stage) { if (this.pending || this.stage >= MAXL) return null; return SHIFT_COST[this.stage]; }
@@ -80,6 +85,9 @@ export class Skifte {
     if (variant === 2) { this.storm(); return; }
     const newSea = this.nextSea(variant); const nw = new Uint8Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) nw[j * n + i] = isWaterAt(g.ox + i + 0.5, g.oz + j + 0.5, newSea) ? 1 : 0;
+    for(const p of s.harbor.ports) if(p.done[4]){
+      for(let dx=-13;dx<=9;dx++)for(let dz=-1;dz<=1;dz++)nw[(Math.floor(p.z)-g.oz+dz)*n+Math.floor(p.x)-g.ox+dx]=1;
+    }
     const flooded: number[] = [], dried: number[] = [];
     for (let k = 0; k < n * n; k++) {
       if (old[k] === nw[k]) continue;
@@ -88,11 +96,10 @@ export class Skifte {
     if (!this.diff) this.diff = new Int8Array(n * n);
     for (let k = 0; k < n * n; k++) this.diff[k] = nw[k] === this.initWater![k] ? 0 : nw[k] ? 1 : -1;
     this.changed = [...flooded, ...dried].map(k => ({ x: g.ox + (k % n) + 0.5, z: g.oz + ((k / n) | 0) + 0.5 }));
-    g.water = nw; this.water = nw; this.sea = newSea; s.invalidateFlows();
+    g.water = nw; this.water = nw; this.sea = newSea; s.harbor.syncGrid();
     // byggnader i översvämmade rutor rasar
     for (const b of e.buildings) { if (b.dead) continue; const c = s.cellOf(b.x, b.z); if (c.i >= 0 && c.j >= 0 && c.i < n && c.j < n && nw[c.j * n + c.i] && old[c.j * n + c.i] === 0) e.destroy(b.id); }
-    // enheter som hamnat i vatten flyttas till närmaste torra ruta
-    for (let i = 0; i < s.count; i++) { if (!s.combat.alive[i]) continue; if (s.blockedFx(s.x[i], s.z[i])) { const c = s.cellOf(s.x[i] / FX, s.z[i] / FX); const cell = s.freeCell(c.i, c.j); s.x[i] = s.px[i] = (g.ox + (cell % n) + 0.5) * FX | 0; s.z[i] = s.pz[i] = (g.oz + ((cell / n) | 0) + 0.5) * FX | 0; s.ord[i] = 0; e.clear(i); } }
+    s.relocateBlocked();
     // fyndigheter
     e.nodes.forEach((nd, k) => {
       if (!nd.alive || nd.kind === 'field') return; const c = s.cellOf(nd.x, nd.z); const wet = c.i >= 0 && c.j >= 0 && nw[c.j * n + c.i] && !old[c.j * n + c.i];

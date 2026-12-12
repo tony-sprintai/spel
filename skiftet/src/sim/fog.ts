@@ -22,6 +22,10 @@ export class Fog {
     };
     for (let i = 0; i < s.count; i++) if (s.combat.alive[i]) mark(s.team[i], s.x[i] / FX, s.z[i] / FX, SIGHT[s.type[i]]);
     for (const b of s.eco.buildings) if (!b.dead && b.done && b.kind !== BK.field) mark(b.team, b.x, b.z, b.kind === BK.hearth ? 14 : b.kind === BK.tower ? 13 : b.kind === BK.beacon ? 24 : 8);
+    for (const [team,p] of s.harbor.ports.entries()) {
+      mark(team,p.x+2,p.z,10);
+      if (p.done[0]) mark(team,p.x-8,p.z,9);
+    }
     this.version++;
   }
   at(team: number, wx: number, wz: number) { const g = this.sim.grid, i = Math.floor(wx - g.ox), j = Math.floor(wz - g.oz); if (i < 0 || j < 0 || i >= this.n || j >= this.n) return 0; return this.state[team][j * this.n + i]; }

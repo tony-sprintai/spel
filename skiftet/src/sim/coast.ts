@@ -107,12 +107,12 @@ export function createCoast(mode: Mode, chapter = 0, folk = 0, memory?: Memory, 
     lostStores: 0,
   };
 }
-export function cost(t: Town, k: number) {
+export function cost(t: Pick<Town,'folk'|'trust'>, k: number) {
   const special = [2, 6, 0, 5][t.folk];
   const discount = k === special ? [40, 30, 25, 30][t.folk] : 0;
   return Math.max(5, projects[k].cost - discount + (t.trust < 40 ? 15 : t.trust >= 75 ? -10 : 0));
 }
-export function buildTime(t: Town, k: number) {
+export function buildTime(t: Pick<Town,'folk'>, k: number) {
   return k === 6 && t.folk === 1 ? 10 : projects[k].duration;
 }
 export function route(s: Coast) {

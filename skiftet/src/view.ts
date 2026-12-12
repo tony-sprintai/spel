@@ -137,6 +137,13 @@ export class SimView {
     const e = this.sim.eco, s = this.sim; const el = $('tip2'); if (this.tipOff || this.sim.winner >= 0) { el.style.display = 'none'; return; }
     const pop = e.pop(0, false), cap = e.popCap(0); let gathering = 0, soldiers = 0; for (let i = 0; i < s.count; i++) if (s.team[i] === 0 && s.combat.alive[i]) { if (s.type[i] === 0 && e.job[i] >= 1 && e.job[i] <= 3) gathering++; else if (s.type[i] !== 0) soldiers++; }
     const idle = e.idleWorkers(0).length; const hearth = e.buildings[0];
+    if (s.scn && MISSIONS[s.scn.idx].goal==='harbor') {
+      const port=s.harbor.ports[0]; el.style.display='block';
+      $('showMe').hidden=false;
+      $('showMe').onclick=()=>{if ($('harborPanel').hidden) $('harborToggle').click(); $('seePort').click();};
+      $('tip2txt').textContent=port?.work===0?'Kajbygget pågår. Behåll 60 mat till Fyrön.':!port?.done[0]?'Öppna Hamn i resursraden. Bygg en kaj för att börja handla med Fyrön.':port.pledge!==2?'Välj Ge löfte och sedan Skicka hjälp i Hamn.':!port.done[2]&&!port.done[5]&&!port.done[6]?'Skydda hamnen med en vall, pålhus eller Flytta lager.':'Håll leden öppen. Försvara hamnen och lämna mat till färjan.';
+      return;
+    }
     const p = s.progress;
     type Step = [string, boolean, number?, string?];
     const steps: Step[] = [
@@ -188,6 +195,7 @@ export class SimView {
     else if (soldiers >= 10) t = 'Markera soldater och tryck C, sedan klicka, för anfallsmarsch. Datorns bas ligger långt bort. Förstör dess Hjärta och Kasern för att vinna.';
     if (!t || hearth.dead) { el.style.display = 'none'; return; } el.style.display = 'block'; $('tip2txt').textContent = t;
   }
+  speed = 1;
   persona = 0; paused = false; camp = -1;
   static campDone(): number { try { return parseInt(localStorage.getItem('skiftet.camp') ?? '0', 10); } catch { return 0; } }
   vv: VillageView; folks = [0, 0]; league = false;
@@ -216,10 +224,10 @@ export class SimView {
   }
   private goalT = 0;
   private checkOver() {
-    if (!this.over && this.sim.winner === 0 && this.camp >= 0) { try { localStorage.setItem('skiftet.camp', String(Math.max(SimView.campDone(), this.camp + 1))); } catch { /* */ } }
+    if (!this.over && this.sim.winner === 0 && this.camp >= 0 && MISSIONS[this.camp].goal !== 'harbor') { try { localStorage.setItem('skiftet.camp', String(Math.max(SimView.campDone(), this.camp + 1))); } catch { /* */ } }
     if (this.over || this.sim.winner < 0) return; this.over = true; if (this.sim.winner === 0) sfx.win(); else sfx.lose(); const w = this.sim.winner === 0; const cap = this.sim.reason === 'kapitulation'; const m = Math.floor(this.sim.endTick / 1200), sc = Math.floor((this.sim.endTick % 1200) / 20);
     $('overtitle').textContent = w ? 'Seger' : 'Nederlag'; $('overtitle').className = w ? 'win' : 'lose';
-    const rs = this.sim.reason; const lead = rs === 'förbund' ? (w ? 'Byarna skrev under förbundet' : 'Datorn samlade byarna i ett förbund') : rs === 'överlevde' ? 'Du höll ut och Skiftet gick över' : rs === 'hövding' ? 'Hövdingen föll och riket föll med honom' : rs === 'handledning' ? 'Byn klarar vintern' : w ? (cap ? 'Datorn gav upp: Hjärtat föll och armén var slut' : 'Datorns bas föll') : (cap ? 'Du gav upp' : 'Din bas föll');
+    const rs = this.sim.reason; const lead = rs === 'sjöhandel' ? 'Du höll löftet till Fyrön och tryggade leden' : rs === 'löftesbrott' ? 'Löftet till Fyrön bröts' : rs === 'hamnbas' ? 'Du förlorade Hjärtat' : rs === 'förbund' ? (w ? 'Byarna skrev under förbundet' : 'Datorn samlade byarna i ett förbund') : rs === 'överlevde' ? 'Du höll ut och Skiftet gick över' : rs === 'hövding' ? 'Hövdingen föll och riket föll med honom' : rs === 'handledning' ? 'Byn klarar vintern' : w ? (cap ? 'Datorn gav upp: Hjärtat föll och armén var slut' : 'Datorns bas föll') : (cap ? 'Du gav upp' : 'Din bas föll');
     $('overtxt').textContent = `${lead} efter ${m} min ${sc} s. Du besegrade ${this.sim.combat.kills[0]} fiender och förlorade ${this.sim.combat.kills[1]}.`;
     const nx = $('nextm'); nx.style.display = w && this.camp >= 0 && this.camp + 1 < MISSIONS.length ? 'inline-block' : 'none';
     $('over').style.display = 'flex';
@@ -236,10 +244,10 @@ export class SimView {
       }
       if (this.tipsT > 1) { this.tipsT = 0; this.tips(); }
     }
-    this.acc += Math.min(dt, 0.25);
+    this.acc += Math.min(dt, 0.25) * this.speed;
     let n = 0; const step = 1 / TICK_HZ;
-    while (this.acc >= step && n < 6 && this.sim.winner < 0) { this.sim.step(); this.acc -= step; n++; }
-    if (n === 6) this.acc = 0;
+    while (this.acc >= step && n < 20 && this.sim.winner < 0) { this.sim.step(); this.acc -= step; n++; }
+    if (n === 20) this.acc = 0;
     const al = this.acc / step; const s = this.sim;
     this.crowd.lod = THREE.MathUtils.clamp(camDist / 42, 1, 1.7);
     const ev = this.sim.eco.events;
@@ -258,6 +266,7 @@ export class SimView {
       const x = (s.px[i] + (s.x[i] - s.px[i]) * al) / FX, z = (s.pz[i] + (s.z[i] - s.pz[i]) * al) / FX;
       const seen = s.team[i] === 0 || s.fog.at(0, x, z) === 2;
       const target = alive && seen ? 1 : 0; a.vis = a.vis ?? 1; a.vis += (target - a.vis) * Math.min(1, dt * (alive ? 10 : 2.5)); a.sink = alive ? 0 : (1 - a.vis) * 0.5;
+      if(alive && s.harbor.bridge(x,z)) a.sink=heightAt(x,z)-Math.max(3, s.skifte.sea+.45);
       const dx = s.x[i] - s.px[i], dz = s.z[i] - s.pz[i];
       const mv = dx * dx + dz * dz > 4;
       const fighting = alive && !mv && (s.combat.tgt[i] >= 0 || s.combat.tgtB[i] >= 0);
@@ -518,6 +527,16 @@ export class SimView {
     this.drawMiniShift(g, S, R);
     this.drawMiniFog(g, S, R);
     this.drawForecast(g, S, R);
+    for(const [team,p] of s.harbor.ports.entries()){
+      const x=u(p.x),z=u(p.z);
+      g.save();
+      g.strokeStyle=team?'#ff8b79':'#83f0d7';g.lineWidth=1.6;
+      g.beginPath();g.moveTo(x-4,z-3);g.lineTo(x,z+3);g.lineTo(x+4,z-3);g.stroke();
+      g.beginPath();g.moveTo(x,z-5);g.lineTo(x,z+3);g.stroke();
+      if(!team&&p.blocked){g.strokeStyle='#ff4f32';g.beginPath();g.arc(x,z,7,0,Math.PI*2);g.stroke();}
+      if(!team&&p.done[0]){g.beginPath();g.setLineDash([2,2]);g.moveTo(x,z);g.lineTo(u(p.x-13),z);g.stroke();}
+      g.restore();
+    }
     // kamerans synfält
     g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); const pts: [number, number][] = [[-1, 1], [1, 1], [1, -1], [-1, -1]];
     pts.forEach(([mx, my], k) => { const p = this.rc.groundAt(new THREE.Vector2(mx, my)); if (!p) return; const px = u(p.x), pz = u(p.z); if (k === 0) g.moveTo(px, pz); else g.lineTo(px, pz); });

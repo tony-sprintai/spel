@@ -11,3 +11,4 @@ export * from './missions';
 export * from './research';
 export * from './save';
 export * from './coast';
+export * from './harbor';

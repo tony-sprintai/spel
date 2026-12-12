@@ -1,30 +1,346 @@
-// src/sim/research.ts
-var TRACKS = [
-  { title: "Ekonomi", effects: ["+2 i b\xE4rf\xF6rm\xE5ga", "+4 i b\xE4rf\xF6rm\xE5ga totalt"] },
-  { title: "Samh\xE4lle", effects: ["+2 folk per hus och snabbare trohet", "+4 folk per hus och \xE4nnu snabbare trohet"] },
-  { title: "Anpassning", effects: ["10 % billigare Skiften", "20 % billigare Skiften totalt"] }
+// src/sim/coast.ts
+var chapters = ["Den sista f\xE4rjan", "Saltets pris", "Barnen vid sundet"];
+var settlements = ["Salthamn", "H\xF6jden"];
+var projects = [
+  { title: "Kaj", cost: 65, duration: 32, tip: "En kaj p\xE5 varje sida \xF6ppnar f\xE4rjan n\xE4r v\xE4gen bryts." },
+  { title: "Fiskeb\xE5t", cost: 42, duration: 25, tip: "Kr\xE4ver kaj. Ger 3 extra mat var tionde sekund." },
+  {
+    title: "Vall",
+    cost: 145,
+    duration: 55,
+    tip: "Skyddar b\xE5da sidors v\xE4g vid normalt h\xF6gvatten. Skyddar ditt lager."
+  },
+  { title: "H\xF6gbro", cost: 195, duration: 80, tip: "T\xE5l alla floder. B\xE5da byarna f\xE5r fri passage." },
+  {
+    title: "Kanal",
+    cost: 70,
+    duration: 35,
+    tip: "Med kaj kan du trafikera andra stranden utan en andra kaj. Ger 2 extra mat per fiske."
+  },
+  {
+    title: "P\xE5lhus",
+    cost: 55,
+    duration: 30,
+    tip: "R\xE4ddar lagret och ger 3 mat fr\xE5n odling i br\xE4ckt vatten var tionde sekund vid flod."
+  },
+  {
+    title: "Flytta lager",
+    cost: 40,
+    duration: 25,
+    tip: "Skyddar maten och r\xE4ddar familjerna. Sk\xF6rden stannar under flytten."
+  }
 ];
-var Research = class {
-  constructor(sim) {
-    this.sim = sim;
-    this.levels = [[0, 0, 0], [0, 0, 0]];
+var jobs = ["Mat", "Virke", "Handel"];
+var folkSkill = [
+  "Vall \u221240 virke",
+  "Flytt f\xF6r 10 virke p\xE5 10 s",
+  "Kaj \u221225 virke",
+  "P\xE5lhus \u221230 virke"
+];
+var actions = [...jobs, ...projects.map((p) => p.title), "Ge l\xF6fte", "Leverera"];
+var duration = 600;
+function weekId(date = /* @__PURE__ */ new Date()) {
+  return Math.floor((date.getTime() - Date.UTC(2026, 0, 5)) / 6048e5);
+}
+function town(folk, reputation, saved) {
+  return {
+    folk,
+    food: saved ? 95 : 65,
+    wood: 72,
+    people: 30,
+    focus: 0,
+    trust: reputation,
+    done: projects.map(() => false),
+    work: -1,
+    ready: 0,
+    promise: 0,
+    lost: false,
+    deliveries: 0,
+    exports: 0,
+    bonus: 0,
+    hunger: 0,
+    previous: saved
+  };
+}
+function createCoast(mode, chapter = 0, folk = 0, memory, week = weekId()) {
+  const weekly = mode === "weekly";
+  if (weekly) {
+    chapter = 0;
+    folk = (week % 4 + 4) % 4;
+    memory = void 0;
   }
-  available(team) {
-    return this.sim.skifte.level[team] - this.levels[team].reduce((a, b) => a + b, 0);
+  const seed = weekly ? Math.abs(week * 7919 + 17) : 73;
+  const tideAt = weekly ? 300 + seed % 61 : [360, 300, 240][chapter];
+  const towns = [0, 1].map(
+    (i) => town(mode === "duel" ? folk : (folk + 2 * i) % 4, memory?.trust[i] ?? 50, !!memory?.saved[i])
+  );
+  return {
+    v: 1,
+    mode,
+    seed,
+    chapter,
+    week,
+    towns,
+    sec: 0,
+    tideAt,
+    tide: 0,
+    previousRoute: memory?.route ?? "",
+    freight: [],
+    log: [],
+    interrupted: 0,
+    rescued: 0,
+    restored: -1,
+    connected: 0,
+    broken: 0,
+    surge: false,
+    end: "",
+    winner: -1,
+    nextShipment: 20,
+    lostStores: 0
+  };
+}
+function cost(t, k) {
+  const special = [2, 6, 0, 5][t.folk];
+  const discount = k === special ? [40, 30, 25, 30][t.folk] : 0;
+  return Math.max(5, projects[k].cost - discount + (t.trust < 40 ? 15 : t.trust >= 75 ? -10 : 0));
+}
+function buildTime(t, k) {
+  return k === 6 && t.folk === 1 ? 10 : projects[k].duration;
+}
+function route(s) {
+  if (s.towns.some((t) => t.done[3])) return "H\xF6gbro";
+  if (!s.tide) return "Landv\xE4g";
+  if (s.tide === 1 && s.towns.some((t) => t.done[2])) return "Vallv\xE4g";
+  if (s.towns.some((t) => t.done[4] && t.done[0])) return "Kanal";
+  if (s.towns.every((t) => t.done[0])) return "F\xE4rja";
+  return "";
+}
+function protectedStore(t) {
+  return t.done[2] || t.done[5] || t.done[6];
+}
+function note(s, text) {
+  s.log.push({
+    at: s.sec,
+    text,
+    route: route(s),
+    people: s.towns[0].people + s.towns[1].people,
+    food: s.towns[0].food + s.towns[1].food,
+    tide: s.tide
+  });
+}
+function request(s, i) {
+  const t = s.towns[i];
+  const amount2 = (i ? 45 : 35) + (t.trust < 40 ? 10 : 0);
+  const reward = i ? "70 virke" : t.done[0] || t.work === 0 ? "65 virke" : "en f\xE4rdig kaj";
+  return { amount: amount2, resource: i ? "virke" : "mat", reward, name: i ? "Skogsby" : "Fyr\xF6n" };
+}
+function reason(s, side, action) {
+  const t = s.towns[side];
+  if (!t || !Number.isInteger(action) || !actions[action] || s.end) return "Ogiltigt val";
+  if (action < 3) return "";
+  if (action === 10) {
+    if (s.mode === "duel") return "Inga avtal i duell";
+    if (t.promise) return "L\xF6ftet \xE4r redan behandlat";
+    if (s.sec < 90 || s.sec >= s.tideAt) return "Erbjudandet g\xE4ller fr\xE5n 1:30 till f\xF6rsta floden";
+    return "";
   }
-  choose(team, track) {
-    if (!Number.isInteger(track) || !TRACKS[track] || !this.levels[team] || this.available(team) < 1 || this.levels[team][track] >= 2) return;
-    this.levels[team][track]++;
-    this.sim.eco.msg(TRACKS[track].title + " \xB7 " + TRACKS[track].effects[this.levels[team][track] - 1], team);
+  if (action === 11) {
+    if (t.promise !== 1) return "Ge f\xF6rst ett l\xF6fte";
+    if ((side ? t.wood : t.food) < request(s, side).amount) return "Otillr\xE4ckligt f\xF6rr\xE5d";
+    return "";
   }
-};
-
-// src/mapsize.ts
-var MAP_SIZE = (globalThis.__MAP | 0) === 1 ? 1 : 0;
-var HALF = MAP_SIZE ? 104 : 80;
-var GRID_N = HALF * 2;
-var SCATTER_R = MAP_SIZE ? 112 : 95;
-var SCATTER_TRIES = MAP_SIZE ? 21e3 : 14e3;
+  const k = action - 3;
+  if (t.done[k]) return "F\xE4rdig";
+  if (k === 3 && s.towns.some((o) => o.done[3] || o.work === 3)) return "H\xF6gbron \xE4r gemensam";
+  if (t.work >= 0) return "Byggarna \xE4r upptagna";
+  if ((k === 1 || k === 4) && !t.done[0]) return "Bygg en kaj f\xF6rst";
+  if (k === 6 && t.lost) return "Lagret \xE4r f\xF6rst\xF6rt";
+  if (t.wood < cost(t, k)) return "Mer virke beh\xF6vs";
+  return "";
+}
+function act(s, side, action) {
+  if (reason(s, side, action)) return false;
+  const t = s.towns[side], n = settlements[side];
+  if (action < 3) {
+    t.focus = action;
+    return true;
+  }
+  if (action === 10) {
+    t.promise = 1;
+    note(s, n + " lovade att hj\xE4lpa " + request(s, side).name);
+  } else if (action === 11) {
+    const req = request(s, side);
+    if (side) {
+      t.wood -= req.amount;
+      t.wood += 70;
+    } else {
+      t.food -= req.amount;
+      if (t.done[0] || t.work === 0) t.wood += 65;
+      else t.done[0] = true;
+    }
+    t.promise = 2;
+    t.trust = Math.min(100, t.trust + 30);
+    note(s, req.name + " tackade " + n + " \xB7 f\xF6rtroende +30");
+  } else {
+    const k = action - 3;
+    t.wood -= cost(t, k);
+    t.work = k;
+    t.ready = s.sec + buildTime(t, k);
+  }
+  return true;
+}
+function score(s, side) {
+  const t = s.towns[side];
+  return t.people * 10 + t.exports * 8 + t.deliveries * 4 + t.trust + Math.min(100, t.food) + t.bonus;
+}
+function memoryOf(s) {
+  return {
+    trust: s.towns.map((t) => t.trust),
+    saved: s.towns.map((t) => !t.lost),
+    route: route(s),
+    chapter: s.chapter,
+    folk: s.towns[0].folk
+  };
+}
+function partner(s) {
+  const t = s.towns[1];
+  if (s.sec >= 90 && s.sec < s.tideAt && t.wood >= 45 && !t.promise) {
+    act(s, 1, 10);
+    act(s, 1, 11);
+  }
+  if (t.work < 0) {
+    if (!t.done[0]) act(s, 1, 3);
+    else if (!t.done[6] && !t.lost) act(s, 1, 9);
+    else if (!t.done[1]) act(s, 1, 4);
+  }
+  t.focus = t.food < (s.tide ? 72 : 48) ? 0 : t.wood < 70 ? 1 : 2;
+}
+function flood(s, tide) {
+  s.tide = tide;
+  const crossing = route(s);
+  for (const cargo of s.freight) cargo.route = crossing;
+  if (!tide) {
+    note(s, "Vattnet drar sig tillbaka");
+    return;
+  }
+  for (const [i, t] of s.towns.entries()) {
+    if (t.promise === 1) {
+      t.promise = 3;
+      t.trust = Math.max(0, t.trust - 30);
+      note(s, settlements[i] + " br\xF6t sitt l\xF6fte \xB7 f\xF6rtroende \u221230");
+    }
+    if (!protectedStore(t) && !t.lost) {
+      t.lost = true;
+      t.food = Math.floor(t.food / 2);
+      t.people -= Math.min(5, t.people);
+      s.lostStores++;
+      note(s, settlements[i] + " f\xF6rlorade lagret och halva maten");
+    }
+  }
+  if (!crossing) {
+    s.interrupted += s.freight.length;
+    s.freight = [];
+  }
+  note(s, (tide === 2 ? "Stormflod" : "Flod") + " \xB7 " + (crossing || "leden \xE4r bruten"));
+}
+function supplies(s, t) {
+  if (t.people <= 0) return;
+  const harvest = t.work === 6 ? 0 : t.focus === 0 ? 10 : t.focus === 1 ? 1 : 4;
+  const fish = t.done[1] ? t.done[4] ? 5 : 3 : 0;
+  t.food += harvest + fish + (s.tide && t.done[5] ? 3 : 0) - 6 - (s.chapter === 1 ? 1 : 0) - (s.tide ? s.tide === 2 ? 6 : 3 : 0);
+  t.wood += t.focus === 1 ? 8 : t.focus === 0 ? 1 : 3;
+  if (t.food < 0) {
+    t.hunger++;
+    t.people = Math.max(0, t.people - 2);
+    t.food = 0;
+  }
+}
+function maxLoss(s) {
+  return s.mode === "weekly" || s.chapter > 0 ? 0 : 1;
+}
+function nextFlood(s) {
+  if (s.sec < s.tideAt) return s.tideAt;
+  return (s.chapter === 2 || s.mode === "weekly") && s.sec < 540 ? 540 : 0;
+}
+function outlook(s) {
+  const end = Math.min(duration, s.sec + 60);
+  const copy2 = structuredClone(s);
+  while (copy2.sec < end && !copy2.end) stepCoast(copy2);
+  return { route: route(copy2), shortages: copy2.towns.map((t, i) => t.hunger > s.towns[i].hunger) };
+}
+function stepCoast(s) {
+  if (s.end) return;
+  const sec = ++s.sec;
+  if ((s.mode === "solo" || s.mode === "weekly") && sec % 5 === 0) partner(s);
+  s.towns.forEach((t, i) => {
+    if (t.work >= 0 && sec >= t.ready) {
+      t.done[t.work] = true;
+      note(s, settlements[i] + " \xB7 " + projects[t.work].title + " klar");
+      t.work = -1;
+    }
+  });
+  if (sec === 90 && s.mode !== "duel") note(s, "Fyr\xF6n och Skogsby ber om hj\xE4lp");
+  if (sec === s.tideAt - 60) note(s, "Fyren varnar \xB7 en minut kvar");
+  if (sec === s.tideAt) flood(s, 1);
+  if (s.chapter === 2 || s.mode === "weekly") {
+    if (sec === 420) flood(s, 0);
+    if (sec === 480) {
+      s.surge = true;
+      note(s, "Stormflod om en minut \xB7 vallen r\xE4cker inte");
+    }
+    if (sec === 540) flood(s, 2);
+  }
+  if (sec % 10 === 0) for (const t of s.towns) supplies(s, t);
+  const road = route(s);
+  if (road) for (const cargo of s.freight) cargo.route = road;
+  if (sec >= s.tideAt) {
+    if (road) {
+      s.connected++;
+      if (s.restored < 0) {
+        s.restored = sec;
+        note(s, "F\xF6rbindelsen fungerar via " + road.toLowerCase());
+      }
+    } else s.broken++;
+  }
+  for (const ship of s.freight) {
+    if (sec !== ship.arrival) continue;
+    const source = s.towns[ship.from], target = s.towns[1 - ship.from];
+    source.exports++;
+    target.food += ship.amount;
+    target.deliveries++;
+    if (sec >= s.tideAt) {
+      source.bonus += 6;
+      s.rescued++;
+    }
+  }
+  s.freight = s.freight.filter((o) => o.arrival > sec);
+  if (sec >= s.nextShipment && sec + 16 <= duration) {
+    s.nextShipment += 20;
+    if (!road) s.interrupted++;
+    else
+      s.towns.forEach((t, i) => {
+        const amount2 = t.focus === 2 ? 10 : 5;
+        if (t.food < 18 + amount2 || !t.people) return;
+        if (t.focus === 2) {
+          t.wood += 5;
+          t.bonus += 5;
+        }
+        t.food -= amount2;
+        s.freight.push({ from: i, sent: sec, route: road, arrival: sec + 16, amount: amount2 });
+      });
+  }
+  if (sec === duration || s.towns.some((t) => !t.people)) {
+    if (s.mode === "duel") {
+      s.winner = score(s, 0) === score(s, 1) ? -1 : Number(score(s, 1) > score(s, 0));
+      s.end = s.winner < 0 ? "Lika po\xE4ng" : settlements[s.winner] + " vinner";
+    } else {
+      const ok = road && s.rescued >= 4 && s.towns.every((t) => t.people >= 20 && t.food > 0) && s.broken <= 100 && s.lostStores <= maxLoss(s);
+      s.winner = ok ? 0 : 1;
+      s.end = ok ? "Kusten \xF6verlevde" : "F\xF6rs\xF6rjningen brast";
+    }
+    note(s, s.end);
+  }
+}
 
 // src/noise.ts
 function mulberry32(seed) {
@@ -98,7 +414,16 @@ var smoothstep = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
+// src/mapsize.ts
+var MAP_SIZE = (globalThis.__MAP | 0) === 1 ? 1 : 0;
+var HALF = MAP_SIZE ? 104 : 80;
+var GRID_N = HALF * 2;
+var PLAY_R = MAP_SIZE ? 98 : 70;
+var SCATTER_R = MAP_SIZE ? 112 : 95;
+var SCATTER_TRIES = MAP_SIZE ? 21e3 : 14e3;
+
 // src/world.ts
+var PLAY = PLAY_R;
 var noise = new Noise(7);
 var noise2 = new Noise(19);
 var WORLD_SEED = 7;
@@ -249,6 +574,13 @@ function pickEnemySite() {
       sl += slopeAt(px, pz);
     }
     if (!good || heightAt(x, z) < 1.2) continue;
+    for (let j = z - O - 6; j < z - O + 6 && good; j++)
+      for (let i = x - O - 7; i < x - O + 7; i++)
+        if (!ok[j * N + i] || !seen[j * N + i]) {
+          good = false;
+          break;
+        }
+    if (!good) continue;
     const sc = Math.min(d, MAP_SIZE ? 120 : 70) - sl * 2 - Math.abs(d - DIDEAL) * 0.2;
     if (sc > bs) {
       bs = sc;
@@ -275,6 +607,339 @@ function reseed(seed) {
   }
   return WORLD_SEED;
 }
+
+// src/sim/harbor.ts
+var harborActions = [
+  ...projects.map((p) => p.title),
+  "Ge l\xF6fte",
+  "Skicka hj\xE4lp",
+  "Virke",
+  "Malm",
+  "Pausa handel"
+];
+var harborHints = [
+  "\xD6ppnar sj\xF6handel. Varje tur kostar 10 mat. Leveransen g\xE5r till basens f\xF6rr\xE5d.",
+  "Ger 8 mat var tionde sekund n\xE4r hamnen \xE4r \xF6ppen.",
+  "Skyddar hamnen \xE4ven vid h\xF6gt vatten.",
+  "\xD6ppnar en passage \xF6ver kanalen f\xF6r b\xE5da arm\xE9erna.",
+  "\xD6ppnar farleden vid l\xE5gvatten och kortar b\xE5tturen fr\xE5n 30 till 20 s. Sk\xE4r av strandv\xE4gen.",
+  "Skyddar mot f\xF6rsta h\xF6gvattnet. Ger 4 extra mat per sk\xF6rd d\xE5.",
+  "Flyttar lagret in\xE5t land och skyddar det vid h\xF6gvatten. Trafiken stannar under flytten.",
+  "Lova 60 mat inom 90 s. Uppfyllt l\xF6fte ger b\xE4ttre pris och st\xF6rre laster. Brutet l\xF6fte h\xF6jer priserna.",
+  "L\xE4mna 60 mat innan tiden g\xE5r ut. Kr\xE4ver \xF6ppen hamn.",
+  "N\xE4sta f\xE4rja h\xE4mtar virke.",
+  "N\xE4sta f\xE4rja h\xE4mtar malm.",
+  "Stoppa nya handelsresor. Fisket forts\xE4tter."
+];
+var partners = ["Fyr\xF6n", "Skogsby"];
+var second = 20;
+function port(x, z) {
+  return {
+    x,
+    z,
+    done: projects.map(() => false),
+    work: -1,
+    ready: 0,
+    trust: 50,
+    pledge: 0,
+    deadline: 0,
+    order: 1,
+    cargo: 0,
+    amount: 0,
+    journey: 0,
+    travel: 0,
+    deliveries: 0,
+    afterFlood: 0,
+    fish: 0,
+    blocked: false,
+    cut: false,
+    blockadeTicks: 0,
+    opening: 0,
+    last: "",
+    lastTick: 0
+  };
+}
+function price(s, t, k) {
+  return cost({ folk: s.folk[t], trust: s.harbor.ports[t].trust }, k);
+}
+function seconds(s, t, k) {
+  return buildTime({ folk: s.folk[t] }, k);
+}
+function amount(p, resource) {
+  return (resource === 1 ? 32 : 22) + (p.trust >= 75 ? 10 : p.trust < 40 ? -6 : 0);
+}
+function protects(p, sea) {
+  return sea <= 0 || p.done[2] || p.done[6] || p.done[5] && sea <= 1.5;
+}
+function closure(p, sea) {
+  if (!p.done[0]) return "Ingen kaj";
+  if (p.blocked) return "Blockad";
+  if (p.cut) return "Landv\xE4gen bruten";
+  if (p.work === 6) return "Lagerflytt";
+  if (!protects(p, sea)) return "\xD6versv\xE4mmat";
+  if (sea < 0 && !p.done[4]) return "L\xE5gvatten";
+  return "";
+}
+function connected(s, team, x, z) {
+  const g = s.grid, n = g.n, home = s.eco.buildings.find((b) => b.team === team && !b.dead && b.done && b.kind === 0);
+  if (!home) return false;
+  const start = (Math.floor(z) - g.oz) * n + Math.floor(x) - g.ox;
+  if (g.blocked[start]) return false;
+  const seen = new Uint8Array(n * n), q = new Int32Array(n * n);
+  let tail = 1;
+  q[0] = start;
+  seen[start] = 1;
+  for (let h = 0; h < tail; h++) {
+    const k = q[h], i = k % n, j = Math.floor(k / n);
+    if (Math.abs(i + g.ox + 0.5 - home.x) <= 9 && Math.abs(j + g.oz + 0.5 - home.z) <= 9) return true;
+    for (const a of [i > 0 ? k - 1 : -1, i < n - 1 ? k + 1 : -1, k - n, k + n]) {
+      if (a >= 0 && a < n * n && !seen[a] && !g.blocked[a]) {
+        seen[a] = 1;
+        q[tail++] = a;
+      }
+    }
+  }
+  return false;
+}
+var Harbors = class {
+  constructor(sim) {
+    this.sim = sim;
+    this.ports = [];
+  }
+  setup() {
+    if (this.ports.length) return;
+    const s = this.sim, g = s.grid, n = g.n;
+    if (!g.water || !s.eco.startSites[1]) return;
+    const sites = [];
+    const cover = /* @__PURE__ */ new Map();
+    for (let j = 0; j < n; j++) {
+      const z = g.oz + j + 0.5;
+      if (Math.abs(z) > PLAY - 12) continue;
+      let i = 0;
+      while (i < n && g.water[j * n + i]) i++;
+      if (i < 14 || i >= n - 15 || g.ox + i >= -5) continue;
+      const x = g.ox + i + 0.5;
+      if (x - 14 < -PLAY) continue;
+      let clear = true;
+      for (let dz = -1; dz <= 1; dz++)
+        for (let dx = 0; dx <= 9; dx++) {
+          const k = (j + dz) * n + i + dx;
+          if (g.terrain?.[k] || s.eco.occupied(k)) clear = false;
+        }
+      if (s.eco.buildings.some(
+        (b) => !b.dead && Math.abs(z - b.z) < b.hd + 3.4 && x + 4 > b.x - b.hw && x - 4 < b.x + b.hw
+      ))
+        continue;
+      if (clear && !g.blocked[(j + 3) * n + i + 7]) {
+        const site = port(x, z);
+        let obstructions = 0;
+        for (let dz = 2; dz <= 7; dz++)
+          for (let dx = -3; dx <= 9; dx++) {
+            const k = (j + dz) * n + i + dx;
+            if (g.terrain?.[k] || s.eco.occupied(k)) obstructions++;
+          }
+        const foreground = s.eco.nodes.some(
+          (a) => ["pin", "cyp", "oli"].includes(a.kind) && Math.abs(a.x - x) < 5 && a.z > z && a.z < z + 10
+        );
+        cover.set(site, Math.min(1300, obstructions * 65) + (foreground ? 1500 : 0));
+        sites.push(site);
+      }
+    }
+    for (const t of [0, 1]) {
+      const home = s.eco.startSites[t];
+      const dist = (p) => (p.x - home.x) ** 2 + (p.z - home.z) ** 2 + cover.get(p);
+      const chosen = sites.filter((p) => this.ports.every((o) => Math.abs(p.z - o.z) >= 18)).sort((a, b) => dist(a) - dist(b)).find((p) => connected(s, t, p.x + 7, p.z + 3));
+      if (!chosen) {
+        this.ports = [];
+        return;
+      }
+      this.ports.push(chosen);
+    }
+  }
+  reserved(x, z) {
+    return this.ports.some((p) => x >= p.x - 1 && x <= p.x + 10 && Math.abs(z - p.z) <= 4);
+  }
+  channel(x, z) {
+    return this.ports.find((p) => p.done[4] && x >= p.x - 13.5 && x < p.x + 9.5 && Math.abs(z - p.z) < 1.5);
+  }
+  bridge(x, z) {
+    const p = this.channel(x, z);
+    return !!p && p.done[3] && Math.abs(x - p.x - 6) < 1.5;
+  }
+  // Farleden är vatten även när en bro gör rutan framkomlig till fots.
+  syncGrid() {
+    const s = this.sim, g = s.grid;
+    if (!g.water) return;
+    for (const p of this.ports)
+      if (p.done[4]) {
+        for (let dx = -13; dx <= 9; dx++)
+          for (let dz = -1; dz <= 1; dz++) {
+            const x = p.x + dx, z = p.z + dz, k = (Math.floor(z) - g.oz) * g.n + Math.floor(x) - g.ox;
+            g.water[k] = 1;
+            g.blocked[k] = Number(!this.bridge(x, z) || s.eco.occupied(k));
+          }
+      }
+    s.invalidateFlows();
+  }
+  reason(t, k) {
+    const s = this.sim, p = this.ports[t];
+    if (!p || s.winner >= 0 || !Number.isInteger(k) || !harborActions[k]) return "Ogiltigt val";
+    if (k === 0 && p.done[0]) return "Kaj f\xE4rdig";
+    if (k !== 0 && !p.done[0]) return "Bygg en kaj f\xF6rst";
+    if (k === 7) return p.pledge ? "Avtalet \xE4r redan behandlat" : "";
+    if (k === 8) {
+      if (p.pledge !== 1) return "Ge ett l\xF6fte f\xF6rst";
+      if (s.tick >= p.deadline) return "Tiden har g\xE5tt ut";
+      return closure(p, s.skifte.sea) || (s.eco.res[t * 3] < 60 ? "Det beh\xF6vs 60 mat" : "");
+    }
+    if (k >= 9) return "";
+    if (p.done[k]) return "F\xE4rdig";
+    if (p.work >= 0) return "Inv\xE4nta bygget";
+    if (k === 3 && !p.done[4]) return "Gr\xE4v en kanal f\xF6rst";
+    if (s.eco.res[t * 3 + 1] < price(s, t, k)) return "Mer virke beh\xF6vs";
+    return "";
+  }
+  note(t, text) {
+    const p = this.ports[t];
+    p.last = text;
+    p.lastTick = this.sim.tick;
+    this.sim.eco.msg(text, t);
+  }
+  act(t, k) {
+    const s = this.sim, p = this.ports[t], why = this.reason(t, k);
+    if (why) {
+      s.eco.msg(why, t);
+      return;
+    }
+    if (k === 7) {
+      p.pledge = 1;
+      p.deadline = s.tick + 90 * second;
+      this.note(t, partners[t] + " v\xE4ntar p\xE5 60 mat.");
+    } else if (k === 8) {
+      p.pledge = 2;
+      p.trust = 80;
+      s.eco.res[3 * t] -= 60;
+      this.note(t, "Avtal klart \xB7 +10 per last och \u221210 virke per bygge");
+    } else if (k >= 9) p.order = k === 11 ? 0 : k - 8;
+    else {
+      s.eco.res[3 * t + 1] -= price(s, t, k);
+      p.work = k;
+      p.ready = s.tick + seconds(s, t, k) * second;
+      this.note(t, projects[k].title + " p\xE5b\xF6rjad");
+    }
+  }
+  blocked(t) {
+    const s = this.sim, p = this.ports[t];
+    let control = 0;
+    for (let i = 0; i < s.count; i++) {
+      if (!s.combat.alive[i] || !s.type[i]) continue;
+      if ((s.wx(i) - p.x - 5) ** 2 + (s.wz(i) - p.z) ** 2 < 100) control += s.team[i] === t ? -1 : 1;
+    }
+    return control >= 2;
+  }
+  step() {
+    const s = this.sim;
+    for (const [t, p] of this.ports.entries()) {
+      if (p.work >= 0 && s.tick >= p.ready) {
+        const k = p.work;
+        p.done[k] = true;
+        p.work = -1;
+        if (k === 3 || k === 4) {
+          this.syncGrid();
+          if (k === 4) s.relocateBlocked();
+        }
+        if (k === 0) {
+          p.opening = s.tick;
+          p.cut = !connected(s, t, p.x + 7, p.z + 3);
+        }
+        this.note(t, projects[k].title + " klar");
+      }
+      if (!p.done[0]) continue;
+      if (p.pledge === 1 && s.tick >= p.deadline) {
+        p.trust = 20;
+        p.pledge = 3;
+        this.note(t, "Brutet l\xF6fte \xB7 dyrare byggen och mindre laster");
+      }
+      if (s.tick % second === 0 || s.skifte.lastDone === s.tick || p.ready === s.tick) {
+        const block = this.blocked(t);
+        if (block !== p.blocked) {
+          p.blocked = block;
+          this.note(t, block ? "Blockad i hamnen! Skicka soldater." : "Blockaden \xE4r h\xE4vd.");
+        }
+        if (s.tick % 100 === 0 || s.skifte.lastDone === s.tick || p.ready === s.tick)
+          p.cut = !connected(s, t, p.x + 7, p.z + 3);
+      }
+      if (p.blocked) p.blockadeTicks++;
+      if (closure(p, s.skifte.sea)) continue;
+      const base = t * 3, r = s.eco.res;
+      if (s.tick % (10 * second) === 0) {
+        const fish = (p.done[1] ? 8 : 0) + (p.done[5] && s.skifte.sea > 0 ? 4 : 0);
+        r[base] += fish;
+        p.fish += fish;
+      }
+      if (p.cargo) {
+        if (++p.journey >= p.travel) {
+          r[base + p.cargo] += p.amount;
+          p.deliveries++;
+          if (s.skifte.sea > 0) p.afterFlood++;
+          p.cargo = 0;
+          p.journey = 0;
+        }
+      } else if (p.order && r[base] >= 10) {
+        r[base] -= 10;
+        p.cargo = p.order;
+        p.amount = amount(p, p.order);
+        p.travel = (p.done[4] ? 20 : 30) * second;
+      }
+    }
+  }
+  hash(mix) {
+    for (const p of this.ports) {
+      for (const v of [
+        p.x * 2,
+        p.z * 2,
+        p.work,
+        p.ready,
+        p.trust,
+        p.pledge,
+        p.deadline,
+        p.order,
+        p.cargo,
+        p.amount,
+        p.journey,
+        p.travel,
+        p.deliveries,
+        p.afterFlood,
+        p.fish,
+        p.blockadeTicks,
+        p.opening
+      ])
+        mix(v);
+      for (const v of [...p.done, p.cut, p.blocked]) mix(+v);
+    }
+  }
+};
+
+// src/sim/research.ts
+var TRACKS = [
+  { title: "Ekonomi", effects: ["+2 i b\xE4rf\xF6rm\xE5ga", "+4 i b\xE4rf\xF6rm\xE5ga totalt"] },
+  { title: "Samh\xE4lle", effects: ["+2 folk per hus och snabbare trohet", "+4 folk per hus och \xE4nnu snabbare trohet"] },
+  { title: "Anpassning", effects: ["10 % billigare Skiften", "20 % billigare Skiften totalt"] }
+];
+var Research = class {
+  constructor(sim) {
+    this.sim = sim;
+    this.levels = [[0, 0, 0], [0, 0, 0]];
+  }
+  available(team) {
+    return this.sim.skifte.level[team] - this.levels[team].reduce((a, b) => a + b, 0);
+  }
+  choose(team, track) {
+    if (!Number.isInteger(track) || !TRACKS[track] || !this.levels[team] || this.available(team) < 1 || this.levels[team][track] >= 2) return;
+    this.levels[team][track]++;
+    this.sim.eco.msg(TRACKS[track].title + " \xB7 " + TRACKS[track].effects[this.levels[team][track] - 1], team);
+  }
+};
 
 // src/scatter.ts
 var cache = null;
@@ -816,12 +1481,13 @@ var Eco = class {
     }
     const i0 = Math.floor(x - hw - 0.2 - g.ox), i1 = Math.floor(x + hw + 0.2 - g.ox), j0 = Math.floor(z - hd - 0.2 - g.oz), j1 = Math.floor(z + hd + 0.2 - g.oz);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      if (i < 0 || j < 0 || i >= g.n || j >= g.n || g.blocked[j * g.n + i]) return "Marken g\xE5r inte att bygga p\xE5";
+      if (i < 0 || j < 0 || i >= g.n || j >= g.n || g.blocked[j * g.n + i] || s.harbor.reserved(g.ox + i + 0.5, g.oz + j + 0.5)) return "Marken g\xE5r inte att bygga p\xE5";
     }
     for (let i = 0; i < s.count; i++) {
       if (!s.combat.alive[i]) continue;
       const ux = s.x[i] / FX, uz = s.z[i] / FX;
-      if (Math.abs(ux - x) < hw + 0.5 && Math.abs(uz - z) < hd + 0.5) return "N\xE5got st\xE5r i v\xE4gen";
+      const col = Math.floor(ux - g.ox), row = Math.floor(uz - g.oz);
+      if (Math.abs(ux - x) < hw + 0.5 && Math.abs(uz - z) < hd + 0.5 || kind !== BK.field && col >= i0 && col <= i1 && row >= j0 && row <= j1) return "N\xE5got st\xE5r i v\xE4gen";
     }
     void team;
     return null;
@@ -1305,6 +1971,10 @@ var Fog = class {
     };
     for (let i = 0; i < s.count; i++) if (s.combat.alive[i]) mark(s.team[i], s.x[i] / FX, s.z[i] / FX, SIGHT[s.type[i]]);
     for (const b of s.eco.buildings) if (!b.dead && b.done && b.kind !== BK.field) mark(b.team, b.x, b.z, b.kind === BK.hearth ? 14 : b.kind === BK.tower ? 13 : b.kind === BK.beacon ? 24 : 8);
+    for (const [team, p] of s.harbor.ports.entries()) {
+      mark(team, p.x + 2, p.z, 10);
+      if (p.done[0]) mark(team, p.x - 8, p.z, 9);
+    }
     this.version++;
   }
   at(team, wx, wz) {
@@ -1451,274 +2121,6 @@ var Villages = class {
   }
 };
 
-// src/sim/grid.ts
-function isWaterAt(x, z, sea) {
-  return heightAt(x, z) < sea + 0.25 || inPond(x, z, -1.5 + 5 * sea);
-}
-function buildWorldGrid(withWater = true) {
-  const n = GRID_N, ox = -HALF, oz = -HALF;
-  const blocked2 = new Uint8Array(n * n), water = blocked2.slice();
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = ox + i + 0.5, z = oz + j + 0.5;
-    const k = j * n + i;
-    if (withWater && isWaterAt(x, z, 0)) water[k] = 1;
-    if (slopeAt(x, z) > 0.9) blocked2[k] = 1;
-  }
-  const sc = genScatter();
-  const stamp = (x, z, r) => {
-    const i0 = Math.floor(x - r - ox), i1 = Math.floor(x + r - ox), j0 = Math.floor(z - r - oz), j1 = Math.floor(z + r - oz);
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      if (i < 0 || j < 0 || i >= n || j >= n) continue;
-      const cx = ox + i + 0.5, cz = oz + j + 0.5;
-      if (Math.hypot(cx - x, cz - z) <= r + 0.5) blocked2[j * n + i] = 1;
-    }
-  };
-  for (const t of sc.trees) stamp(t.x, t.z, 0.45);
-  for (const r of sc.rocks) if (r.s > 0.7) stamp(r.x, r.z, r.s * 0.85);
-  const terrain = blocked2.slice();
-  for (let k = 0; k < blocked2.length; k++) {
-    if (water[k] || footprintBlocked(ox + k % n + 0.5, oz + Math.floor(k / n) + 0.5, 0.1)) blocked2[k] = 1;
-  }
-  return { n, ox, oz, blocked: blocked2, terrain, water };
-}
-function emptyGrid(n) {
-  return { n, ox: -n / 2, oz: -n / 2, blocked: new Uint8Array(n * n) };
-}
-
-// src/sim/skifte.ts
-var SHIFT_COST = [[350, 250, 0], [600, 0, 400], [900, 500, 500], [1200, 800, 700]];
-var MAXL = 4;
-var ROMAN = ["I", "II", "III", "IV"];
-var WARN_TICKS = 20 * 60;
-var FOLLOW_TICKS = 20 * 50;
-var EFTERSKEN = 20 * 90;
-var VARIANT = ["V\xE5tt", "Torrt", "Storm"];
-var SEA_DELTA = [1.5, -1.2, 0];
-var Skifte = class {
-  constructor(sim) {
-    this.sim = sim;
-    this.diff = null;
-    this.changed = [];
-    this.stage = 0;
-    this.level = [0, 0];
-    this.variants = [];
-    this.sea = 0;
-    this.lastDone = -1e9;
-    this.pending = null;
-    this.follow = [-1, -1];
-    this.initWater = null;
-    this.base = null;
-    this.water = null;
-  }
-  restoreWater() {
-    if (!this.initWater) return;
-    this.base = this.sim.grid.terrain ?? this.sim.grid.blocked.slice();
-    this.water = this.sim.grid.water ?? this.initWater.slice();
-  }
-  init() {
-    if (this.base) return;
-    const g = this.sim.grid, n = g.n;
-    this.base = g.terrain ?? g.blocked.slice();
-    this.water = new Uint8Array(n * n);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) this.water[j * n + i] = isWaterAt(g.ox + i + 0.5, g.oz + j + 0.5, 0) ? 1 : 0;
-    this.initWater = this.water.slice();
-  }
-  cost(team) {
-    const c = this.cost0(team);
-    const pct = (this.sim.folk[team] === 3 ? 60 : 100) * (10 - this.sim.research.levels[team][2]);
-    return c && c.map((v) => Math.floor(v * pct / 1e3));
-  }
-  revealed(team) {
-    const p = this.pending;
-    return !!p && (p.team === team || this.sim.folk[team] === 1 || p.at - this.sim.tick <= 600);
-  }
-  nextSea(variant) {
-    return Math.max(-2.6, Math.min(3.2, this.sea + SEA_DELTA[variant]));
-  }
-  threatened(variant, x, z) {
-    if (variant !== 0) return false;
-    const cx = Math.floor(x) + 0.5, cz = Math.floor(z) + 0.5;
-    return !isWaterAt(cx, cz, this.sea) && isWaterAt(cx, cz, this.nextSea(variant));
-  }
-  forecast(variant) {
-    const g = this.sim.grid, sea = this.nextSea(variant);
-    const delta = new Int8Array(g.n * g.n);
-    for (let k = 0; k < delta.length; k++) {
-      const x = g.ox + k % g.n + 0.5, z = g.oz + Math.floor(k / g.n) + 0.5;
-      delta[k] = Number(isWaterAt(x, z, sea)) - Number(isWaterAt(x, z, this.sea));
-    }
-    return delta;
-  }
-  cost0(team) {
-    const lv = this.level[team];
-    if (lv >= MAXL) return null;
-    if (lv === this.stage) {
-      if (this.pending || this.stage >= MAXL) return null;
-      return SHIFT_COST[this.stage];
-    }
-    const c = SHIFT_COST[lv];
-    const half = this.sim.tick - this.lastDone <= EFTERSKEN;
-    return half ? c.map((v) => v >> 1) : c;
-  }
-  /** Uppdragets egna Skiften: utan kostnad, med full förvarning, och båda lagen får Skiftet. */
-  script(variant) {
-    if (this.pending || this.stage >= MAXL) return;
-    this.pending = { team: 0, variant, at: this.sim.tick + WARN_TICKS, all: true };
-    this.sim.eco.events.push({ kind: "shift", text: "warn", node: variant, bld: this.stage });
-  }
-  isLeader(team) {
-    return this.level[team] === this.stage && this.stage < MAXL && !this.pending;
-  }
-  start(team, variant) {
-    const e = this.sim.eco;
-    const c = this.cost(team);
-    if (!c || this.follow[team] >= 0) return;
-    for (let k = 0; k < 3; k++) if (e.res[team * 3 + k] < c[k]) {
-      e.msg("F\xF6r lite " + ["Mat", "Virke", "Malm"][[0, 1, 2].find((q) => e.res[team * 3 + q] < c[q])], team);
-      return;
-    }
-    for (let k = 0; k < 3; k++) e.res[team * 3 + k] -= c[k];
-    if (this.level[team] === this.stage) {
-      this.pending = { team, variant: variant === 2 && this.sim.folk[team] === 3 ? 2 : variant === 1 ? 1 : 0, at: this.sim.tick + WARN_TICKS };
-      e.events.push({ kind: "shift", text: "warn", node: this.pending.variant, bld: this.stage });
-    } else this.follow[team] = this.sim.tick + FOLLOW_TICKS;
-  }
-  step() {
-    const s = this.sim;
-    if (this.pending && s.tick >= this.pending.at) {
-      const p = this.pending;
-      this.pending = null;
-      this.apply(p.variant);
-      this.stage++;
-      if (p.all) this.level[0] = this.level[1] = this.stage;
-      else this.level[p.team] = this.stage;
-      this.lastDone = s.tick;
-      this.variants.push(p.variant);
-      s.eco.events.push({ kind: "shift", text: "done", node: p.variant, bld: this.stage });
-    }
-    for (let t = 0; t < 2; t++) if (this.follow[t] >= 0 && s.tick >= this.follow[t]) {
-      this.follow[t] = -1;
-      this.level[t] = Math.min(this.stage, this.level[t] + 1);
-      s.eco.events.push({ kind: "shift", text: "follow", unit: t });
-    }
-  }
-  /** Ändrar kartan: havsnivå, vattenrutor, byggnader, fyndigheter och nya fyndigheter. */
-  apply(variant) {
-    this.init();
-    const s = this.sim, g = s.grid, n = g.n, e = s.eco;
-    const old = this.water;
-    const base = this.base;
-    if (variant === 2) {
-      this.storm();
-      return;
-    }
-    const newSea = this.nextSea(variant);
-    const nw = new Uint8Array(n * n);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) nw[j * n + i] = isWaterAt(g.ox + i + 0.5, g.oz + j + 0.5, newSea) ? 1 : 0;
-    const flooded = [], dried = [];
-    for (let k = 0; k < n * n; k++) {
-      if (old[k] === nw[k]) continue;
-      if (nw[k]) {
-        g.blocked[k] = 1;
-        flooded.push(k);
-      } else if (!base[k] && !e.occupied(k)) {
-        g.blocked[k] = 0;
-        dried.push(k);
-      }
-    }
-    if (!this.diff) this.diff = new Int8Array(n * n);
-    for (let k = 0; k < n * n; k++) this.diff[k] = nw[k] === this.initWater[k] ? 0 : nw[k] ? 1 : -1;
-    this.changed = [...flooded, ...dried].map((k) => ({ x: g.ox + k % n + 0.5, z: g.oz + (k / n | 0) + 0.5 }));
-    g.water = nw;
-    this.water = nw;
-    this.sea = newSea;
-    s.invalidateFlows();
-    for (const b of e.buildings) {
-      if (b.dead) continue;
-      const c = s.cellOf(b.x, b.z);
-      if (c.i >= 0 && c.j >= 0 && c.i < n && c.j < n && nw[c.j * n + c.i] && old[c.j * n + c.i] === 0) e.destroy(b.id);
-    }
-    for (let i = 0; i < s.count; i++) {
-      if (!s.combat.alive[i]) continue;
-      if (s.blockedFx(s.x[i], s.z[i])) {
-        const c = s.cellOf(s.x[i] / FX, s.z[i] / FX);
-        const cell = s.freeCell(c.i, c.j);
-        s.x[i] = s.px[i] = (g.ox + cell % n + 0.5) * FX | 0;
-        s.z[i] = s.pz[i] = (g.oz + (cell / n | 0) + 0.5) * FX | 0;
-        s.ord[i] = 0;
-        e.clear(i);
-      }
-    }
-    e.nodes.forEach((nd, k) => {
-      if (!nd.alive || nd.kind === "field") return;
-      const c = s.cellOf(nd.x, nd.z);
-      const wet = c.i >= 0 && c.j >= 0 && nw[c.j * n + c.i] && !old[c.j * n + c.i];
-      const dies = wet || variant === 1 && nd.kind === "bus" && nd.idx % 5 < 3 || variant === 0 && nd.kind === "ore" && heightAt(nd.x, nd.z) < newSea + 0.9;
-      if (dies) {
-        nd.alive = false;
-        e.events.push({ kind: "depleted", node: k });
-      }
-    });
-    const add = (cells, make, max, gap, ok) => {
-      const picked = [];
-      for (const k of cells) {
-        if (picked.length >= max) break;
-        if (!ok(k)) continue;
-        const x = g.ox + k % n + 0.5, z = g.oz + (k / n | 0) + 0.5;
-        if (picked.some((p) => Math.hypot(p.x - x, p.z - z) < gap)) continue;
-        picked.push({ x, z });
-        const nd = make(x, z);
-        e.nodes.push(nd);
-        e.events.push({ kind: "node", node: e.nodes.length - 1 });
-      }
-    };
-    const freeNb = (k) => {
-      let c = 0;
-      for (const d of [1, -1, n, -n]) {
-        const q = k + d;
-        if (q >= 0 && q < n * n && !g.blocked[q]) c++;
-      }
-      return c;
-    };
-    if (variant === 1) add(dried, (x, z) => ({ x, z, type: NT_ORE, kind: "ore", idx: -1, amt: 500, alive: true, reach: 2.4, bld: -1 }), 6, 11, (k) => freeNb(k) >= 3);
-    else add(flooded, (x, z) => ({ x, z, type: NT_MAT, kind: "reed", idx: -1, amt: 250, alive: true, reach: 2.6, bld: -1 }), 14, 7, (k) => freeNb(k) >= 1);
-    void NT_FIELD;
-  }
-  /** Storm (Havsvandrarna): en del av skogen rycks upp och nya lundar skjuter upp på öppna platser. Havet står still. */
-  storm() {
-    this.init();
-    const s = this.sim, g = s.grid, n = g.n, e = s.eco;
-    this.changed = [];
-    e.nodes.forEach((nd, k) => {
-      if (nd.alive && (nd.kind === "cyp" || nd.kind === "oli" || nd.kind === "pin") && (nd.idx * 7 + k) % 5 < 2) {
-        nd.alive = false;
-        this.changed.push({ x: nd.x, z: nd.z });
-        e.events.push({ kind: "depleted", node: k });
-      }
-    });
-    const home = e.buildings[0], foe = e.buildings.find((b) => b.team === 1 && !b.dead) ?? home;
-    let made = 0;
-    for (let r = 10; r < 60 && made < 10; r += 5) for (let a = 0; a < 6.3 && made < 10; a += 0.7) {
-      const base = made % 2 ? foe : home;
-      const x = Math.round(base.x + Math.cos(a + r) * r) + 0.5, z = Math.round(base.z + Math.sin(a + r) * r) + 0.5;
-      const c = s.cellOf(x, z);
-      if (c.i < 1 || c.j < 1 || c.i >= n - 1 || c.j >= n - 1 || g.blocked[c.j * n + c.i] || e.canPlace(2, x, z, 0)) continue;
-      if (e.nodes.some((q) => q.alive && Math.hypot(q.x - x, q.z - z) < 6)) continue;
-      e.nodes.push({ x, z, type: 1, kind: "sapl", idx: -1, amt: 60, alive: true, reach: 2.2, bld: -1 });
-      e.events.push({ kind: "node", node: e.nodes.length - 1 });
-      this.changed.push({ x, z });
-      made++;
-    }
-    s.invalidateFlows();
-  }
-  hash(mix) {
-    mix(this.stage);
-    mix(this.level[0] * 3 + this.level[1]);
-    mix(Math.round(this.sea * 100));
-    mix(this.pending ? this.pending.at : 0);
-  }
-};
-
 // src/sim/ai.ts
 var LEVELS = [
   { name: "L\xE4rling", workers: 9, wave0: 6, waveGrow: 2, grace: 20 * 60 * 8, period: 40, barracks: 1, armyCap: 7 },
@@ -1830,6 +2232,49 @@ var Ai = class {
     }
     return null;
   }
+  shipping() {
+    const s = this.sim, t = this.team, p = s.harbor.ports[t];
+    if (!p || s.tick < 20 * (this.persona() === 0 ? 50 : 18) || !this.due("harbor", 80)) return;
+    const wood = s.eco.res[t * 3 + 1], food = s.eco.res[t * 3], ore = s.eco.res[t * 3 + 2];
+    const order = (kind) => this.cmd({ type: "harbor", ids: [], kind });
+    const build = (k, keep = 35) => {
+      if (s.harbor.reason(t, k) || wood < price(s, t, k) + keep) return false;
+      order(k);
+      return true;
+    };
+    if (!p.done[0]) {
+      if (!this.saving) build(0);
+      return;
+    }
+    const sk = s.skifte;
+    const change = sk.revealed(t) ? sk.pending.variant : -1;
+    const sea = sk.sea + (change === 0 ? 1.5 : change === 1 ? -1.2 : 0);
+    if (!protects(p, sea) && !p.done[6] && build(s.folk[t] === 3 && sea <= 1.5 ? 5 : 6, 0)) return;
+    if (sea < 0 && !p.done[4] && build(4, 0)) return;
+    if (p.pledge === 1 && !s.harbor.reason(t, 8)) {
+      order(8);
+      return;
+    }
+    if (food < 35 && p.order) {
+      order(11);
+      return;
+    }
+    if (food > 95) {
+      const want = ore < 100 && wood > 130 ? 2 : 1;
+      if (p.order !== want) {
+        order(want + 8);
+        return;
+      }
+    }
+    if (this.saving || p.blocked || p.cut) return;
+    if (!p.pledge && food > 170 && p.work !== 6 && protects(p, sk.sea) && (sk.sea >= 0 || p.done[4])) {
+      order(7);
+      return;
+    }
+    if (!p.done[1] && build(1)) return;
+    if (this.persona() !== 0 && !p.done[4] && build(4, 130)) return;
+    if (p.done[4] && !p.done[3]) build(3, 180);
+  }
   step() {
     const s = this.sim, e = s.eco, t = this.team, cfg = this.cfg;
     if ((s.tick + t * 3) % cfg.period !== 0) return;
@@ -1839,6 +2284,7 @@ var Ai = class {
       if (kind !== void 0) this.cmd({ type: "research", ids: [], kind });
     }
     this.skifte();
+    this.shipping();
     const hearth = e.buildings.find((b) => b.team === t && b.kind === BK.hearth && b.done && !b.dead);
     const res = (k) => e.res[t * 3 + k];
     const afford = (c) => res(0) >= c[0] && res(1) >= c[1] && res(2) >= c[2];
@@ -2053,6 +2499,18 @@ var Ai = class {
       if (ids.length) this.cmd({ type: "move", ids, x: s.x[threat] / FX, z: s.z[threat] / FX, amove: true });
       return;
     }
+    const port2 = s.harbor.ports[t], rival = s.harbor.ports[1 - t];
+    if (port2?.blocked && free.length && this.due("relief", 180)) {
+      this.cmd({ type: "move", ids: free.slice(0, 6), x: port2.x + 5, z: port2.z + 3, amove: true });
+      return;
+    }
+    if (rival && this.persona() === 2 && s.tick >= cfg.grace && free.length >= 5 && this.due("harborScout", 1100)) {
+      const seen = s.fog.at(t, rival.x + 3, rival.z) === 2;
+      if (!seen || rival.done[0]) {
+        this.cmd({ type: "move", ids: free.slice(0, seen ? 5 : 3), x: rival.x + 5, z: rival.z + 3, amove: true });
+        return;
+      }
+    }
     if (!foes.length && s.tick >= cfg.grace && free.length && this.due("scout", 400)) {
       const start = s.eco.startSites[1 - t];
       if (start) {
@@ -2157,7 +2615,7 @@ var MISSIONS = [
     shifts: [{ at: 5, variant: 0 }],
     intro: ["St\xE4ppvandrarna har kommit till kusten med sina ryttare och vill ha ditt br\xE4ddfulla vad.", "\xC4ldste har sett tecken i vattnet: om fem minuter kommer flodv\xE5gen. Den sl\xE5r ut allt som st\xE5r f\xF6r n\xE4ra stranden, hos dig och hos dem.", "H\xE5ll ut tills v\xE5gen har g\xE5tt \xF6ver och striden v\xE4nt. Tolv minuter."],
     goalText: "\xD6verlev 12 minuter och beh\xE5ll ditt Hj\xE4rta. Flodv\xE5gen kommer efter 5 min.",
-    tip: "Bygg inte f\xF6r n\xE4ra stranden. V\xE5gen tar husen."
+    tip: "Flytta hamnlagret eller bygg en vall f\xF6re floden. Hus p\xE5 l\xE5g mark kan rasa."
   },
   {
     name: "Torkans pris",
@@ -2170,7 +2628,7 @@ var MISSIONS = [
     shifts: [{ at: 3, variant: 1 }],
     intro: ["Havsvandrarna har seglat \xF6ver havet f\xF6r att bo i ett land som inte vill ha dem. Efter tre minuter sjunker havet.", "Torkan \xF6ppnar nya stigar och l\xE4gger malm i dagen, men den l\xE4gger ocks\xE5 fienden n\xE4ra. Hamnst\xE4derna i norr kommer snart.", "Anv\xE4nd botten som havet l\xE4mnar, innan den g\xF6r det."],
     goalText: "F\xF6rst\xF6r fiendens Hj\xE4rta och Kasern. Torkan kommer efter 3 min.",
-    tip: "Efter torkan finns ny malm i den torra botten."
+    tip: "Gr\xE4v en kanal f\xF6r att forts\xE4tta handla vid l\xE5gvatten. Bygg en h\xF6gbro \xF6ver kanalen."
   },
   {
     name: "Byarna",
@@ -2181,7 +2639,7 @@ var MISSIONS = [
     opp: 1,
     goal: "league",
     league: true,
-    intro: ["Mellan er och St\xE4ppvandrarna ligger fyra byar som ingen \xE4ger. De f\xF6ljer den som ger dem mat.", "Hamnst\xE4derna vinner s\xE4llan med sv\xE4rd. F\xF6rs\xF6rj byarna med 20 Mat i minuten och h\xE5ll tre av dem trogna i fem minuter, s\xE5 skriver de under f\xF6rbundet.", "Men St\xE4ppvandrarna vet det ocks\xE5. De plundrar det de inte kan k\xF6pa."],
+    intro: ["Mellan er och St\xE4ppvandrarna ligger fem byar som ingen \xE4ger. De f\xF6ljer den som ger dem mat.", "Hamnst\xE4derna vinner s\xE4llan med sv\xE4rd. F\xF6rs\xF6rj byarna med 20 Mat i minuten och h\xE5ll tre av dem trogna i fem minuter, s\xE5 skriver de under f\xF6rbundet.", "Men St\xE4ppvandrarna vet det ocks\xE5. De plundrar det de inte kan k\xF6pa."],
     goalText: "F\xF6rbund: h\xE5ll tre byar \xF6ver 50 % trohet i 5 minuter i str\xE4ck.",
     tip: "Klicka p\xE5 en by och v\xE4lj F\xF6rs\xF6rj. Skydda byarna mot plundrare."
   },
@@ -2210,6 +2668,24 @@ var MISSIONS = [
     intro: ["De gamla ber\xE4ttar om en tid d\xE5 havet steg, f\xF6ll och rycktes upp av stormen, alla tre i samma generation.", "Nu kommer de tillbaka. V\xE5tt efter tre minuter, Torrt efter sju, Storm efter elva. Havsvandrarna, som kan l\xE4sa Skiftena, v\xE4ntar redan.", "Bygg f\xF6r det som kommer. Den som f\xF6rst\xE5r kartan vinner den."],
     goalText: "F\xF6rst\xF6r fiendens Hj\xE4rta och Kasern. Alla tre Skiften kommer.",
     tip: "Varje Skifte \xE4ndrar kartan. Planera ekonomin efter det."
+  },
+  {
+    name: "Salthamnsleden",
+    seed: 7,
+    level: 0,
+    persona: 1,
+    folk: 2,
+    opp: 1,
+    goal: "harbor",
+    startRes: [300, 360, 60],
+    shifts: [{ at: 3, variant: 0 }],
+    intro: [
+      "Fyr\xF6n beh\xF6ver mat. I utbyte kan f\xE4rjan h\xE4mta virke eller malm till din arm\xE9. Om tre minuter stiger havet.",
+      "\xD6ppna Hamn och bygg en kaj. Ge Fyr\xF6n ett l\xF6fte och skicka 60 mat inom 90 sekunder. Flytta lagret eller bygg ett skydd f\xF6re floden.",
+      "Soldater fr\xE5n b\xE5da sidor kan ta kontroll \xF6ver en hamn. Tv\xE5 fler fiender \xE4n f\xF6rsvarare inom tio rutor stoppar trafiken."
+    ],
+    goalText: "H\xE5ll l\xF6ftet och ta emot tv\xE5 laster vid h\xF6gvatten. Beh\xE5ll Hj\xE4rtat.",
+    tip: "Samma hamn finns i fria matcher. H\xF6gbron l\xE5ter \xE4ven fienden korsa din kanal."
   }
 ];
 function setupMission(sim, idx) {
@@ -2247,6 +2723,12 @@ function evalMission(sim) {
     s.done = true;
     sim.skifte.script(s.variant);
   }
+  if (m.goal === "harbor") {
+    const p = sim.harbor.ports[0];
+    if (!e.buildings.some((b) => b.team === 0 && b.kind === BK.hearth && !b.dead)) return [1, "hamnbas"];
+    if (p?.pledge === 3) return [1, "l\xF6ftesbrott"];
+    if (p?.pledge === 2 && p.afterFlood >= 2) return [0, "sj\xF6handel"];
+  }
   if (m.goal === "survive" && sim.tick >= (m.minutes ?? 10) * 1200) return [0, "\xF6verlevde"];
   if (m.goal === "chief") {
     let alive = false;
@@ -2266,6 +2748,13 @@ function goalLine(sim) {
   const sc = sim.scn, vl = sim.villages;
   if (!sc) return vl.on ? `F\xF6rbund: du ${vl.held(0)}/3 byar, datorn ${vl.held(1)}/3` + (vl.timer[0] ? ` (${Math.ceil((6e3 - vl.timer[0]) / 20)} s kvar)` : "") : "";
   const m = MISSIONS[sc.idx], e = sim.eco;
+  if (m.goal === "harbor") {
+    const p = sim.harbor.ports[0];
+    if (!p?.done[0]) return "Bygg en kaj i Hamn";
+    if (!p.pledge) return "Ge Fyr\xF6n ett l\xF6fte";
+    if (p.pledge === 1) return "Skicka hj\xE4lp \xB7 " + Math.max(0, Math.ceil((p.deadline - sim.tick) / 20)) + " s";
+    return "Laster vid h\xF6gvatten " + p.afterFlood + "/2" + (sim.tick < 3600 ? " \xB7 flod om " + Math.ceil((3600 - sim.tick) / 20) + " s" : "");
+  }
   if (m.goal === "survive") {
     const left = Math.max(0, (m.minutes ?? 10) * 60 - Math.floor(sim.tick / 20));
     return `\xD6verlev: ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} kvar`;
@@ -2279,6 +2768,271 @@ function goalLine(sim) {
   const nx = sc.shifts.find((s) => !s.done);
   return "F\xF6rst\xF6r fiendens Hj\xE4rta och Kasern" + (nx ? ` \xB7 Skifte om ${Math.max(0, Math.ceil((nx.tick - sim.tick) / 1200))} min` : "");
 }
+
+// src/sim/grid.ts
+function isWaterAt(x, z, sea) {
+  return heightAt(x, z) < sea + 0.25 || inPond(x, z, -1.5 + 5 * sea);
+}
+function buildWorldGrid(withWater = true) {
+  const n = GRID_N, ox = -HALF, oz = -HALF;
+  const blocked2 = new Uint8Array(n * n), water = blocked2.slice();
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = ox + i + 0.5, z = oz + j + 0.5;
+    const k = j * n + i;
+    if (withWater && isWaterAt(x, z, 0)) water[k] = 1;
+    if (slopeAt(x, z) > 0.9) blocked2[k] = 1;
+  }
+  const sc = genScatter();
+  const stamp = (x, z, r) => {
+    const i0 = Math.floor(x - r - ox), i1 = Math.floor(x + r - ox), j0 = Math.floor(z - r - oz), j1 = Math.floor(z + r - oz);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      if (i < 0 || j < 0 || i >= n || j >= n) continue;
+      const cx = ox + i + 0.5, cz = oz + j + 0.5;
+      if (Math.hypot(cx - x, cz - z) <= r + 0.5) blocked2[j * n + i] = 1;
+    }
+  };
+  for (const t of sc.trees) stamp(t.x, t.z, 0.45);
+  for (const r of sc.rocks) if (r.s > 0.7) stamp(r.x, r.z, r.s * 0.85);
+  const terrain = blocked2.slice();
+  for (let k = 0; k < blocked2.length; k++) {
+    if (water[k] || footprintBlocked(ox + k % n + 0.5, oz + Math.floor(k / n) + 0.5, 0.1)) blocked2[k] = 1;
+  }
+  return { n, ox, oz, blocked: blocked2, terrain, water };
+}
+function emptyGrid(n) {
+  return { n, ox: -n / 2, oz: -n / 2, blocked: new Uint8Array(n * n) };
+}
+
+// src/sim/skifte.ts
+var SHIFT_COST = [[350, 250, 0], [600, 0, 400], [900, 500, 500], [1200, 800, 700]];
+var MAXL = 4;
+var ROMAN = ["I", "II", "III", "IV"];
+var WARN_TICKS = 20 * 60;
+var FOLLOW_TICKS = 20 * 50;
+var EFTERSKEN = 20 * 90;
+var VARIANT = ["V\xE5tt", "Torrt", "Storm"];
+var SEA_DELTA = [1.5, -1.2, 0];
+var Skifte = class {
+  constructor(sim) {
+    this.sim = sim;
+    this.diff = null;
+    this.changed = [];
+    this.stage = 0;
+    this.level = [0, 0];
+    this.variants = [];
+    this.sea = 0;
+    this.lastDone = -1e9;
+    this.pending = null;
+    this.follow = [-1, -1];
+    this.initWater = null;
+    this.base = null;
+    this.water = null;
+  }
+  restoreWater() {
+    if (!this.initWater) return;
+    this.base = this.sim.grid.terrain ?? this.sim.grid.blocked.slice();
+    this.water = this.sim.grid.water ?? this.initWater.slice();
+  }
+  init() {
+    if (this.base) return;
+    const g = this.sim.grid, n = g.n;
+    this.base = g.terrain ?? g.blocked.slice();
+    this.water = new Uint8Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) this.water[j * n + i] = isWaterAt(g.ox + i + 0.5, g.oz + j + 0.5, 0) ? 1 : 0;
+    this.initWater = this.water.slice();
+    if (g.water) this.water = g.water;
+  }
+  cost(team) {
+    const c = this.cost0(team);
+    const pct = (this.sim.folk[team] === 3 ? 60 : 100) * (10 - this.sim.research.levels[team][2]);
+    return c && c.map((v) => Math.floor(v * pct / 1e3));
+  }
+  revealed(team) {
+    const p = this.pending;
+    return !!p && (p.team === team || this.sim.folk[team] === 1 || p.at - this.sim.tick <= 600);
+  }
+  nextSea(variant) {
+    return Math.max(-2.6, Math.min(3.2, this.sea + SEA_DELTA[variant]));
+  }
+  threatened(variant, x, z) {
+    if (variant !== 0) return false;
+    const cx = Math.floor(x) + 0.5, cz = Math.floor(z) + 0.5;
+    if (this.sim.harbor.channel(cx, cz)) return false;
+    return !isWaterAt(cx, cz, this.sea) && isWaterAt(cx, cz, this.nextSea(variant));
+  }
+  forecast(variant) {
+    const g = this.sim.grid, sea = this.nextSea(variant);
+    const delta = new Int8Array(g.n * g.n);
+    for (let k = 0; k < delta.length; k++) {
+      const x = g.ox + k % g.n + 0.5, z = g.oz + Math.floor(k / g.n) + 0.5;
+      if (this.sim.harbor.channel(x, z)) continue;
+      delta[k] = Number(isWaterAt(x, z, sea)) - Number(isWaterAt(x, z, this.sea));
+    }
+    return delta;
+  }
+  cost0(team) {
+    if (this.sim.scn && MISSIONS[this.sim.scn.idx]?.goal === "harbor") return null;
+    const lv = this.level[team];
+    if (lv >= MAXL) return null;
+    if (lv === this.stage) {
+      if (this.pending || this.stage >= MAXL) return null;
+      return SHIFT_COST[this.stage];
+    }
+    const c = SHIFT_COST[lv];
+    const half = this.sim.tick - this.lastDone <= EFTERSKEN;
+    return half ? c.map((v) => v >> 1) : c;
+  }
+  /** Uppdragets egna Skiften: utan kostnad, med full förvarning, och båda lagen får Skiftet. */
+  script(variant) {
+    if (this.pending || this.stage >= MAXL) return;
+    this.pending = { team: 0, variant, at: this.sim.tick + WARN_TICKS, all: true };
+    this.sim.eco.events.push({ kind: "shift", text: "warn", node: variant, bld: this.stage });
+  }
+  isLeader(team) {
+    return this.level[team] === this.stage && this.stage < MAXL && !this.pending;
+  }
+  start(team, variant) {
+    const e = this.sim.eco;
+    const c = this.cost(team);
+    if (!c || this.follow[team] >= 0) return;
+    for (let k = 0; k < 3; k++) if (e.res[team * 3 + k] < c[k]) {
+      e.msg("F\xF6r lite " + ["Mat", "Virke", "Malm"][[0, 1, 2].find((q) => e.res[team * 3 + q] < c[q])], team);
+      return;
+    }
+    for (let k = 0; k < 3; k++) e.res[team * 3 + k] -= c[k];
+    if (this.level[team] === this.stage) {
+      this.pending = { team, variant: variant === 2 && this.sim.folk[team] === 3 ? 2 : variant === 1 ? 1 : 0, at: this.sim.tick + WARN_TICKS };
+      e.events.push({ kind: "shift", text: "warn", node: this.pending.variant, bld: this.stage });
+    } else this.follow[team] = this.sim.tick + FOLLOW_TICKS;
+  }
+  step() {
+    const s = this.sim;
+    if (this.pending && s.tick >= this.pending.at) {
+      const p = this.pending;
+      this.pending = null;
+      this.apply(p.variant);
+      this.stage++;
+      if (p.all) this.level[0] = this.level[1] = this.stage;
+      else this.level[p.team] = this.stage;
+      this.lastDone = s.tick;
+      this.variants.push(p.variant);
+      s.eco.events.push({ kind: "shift", text: "done", node: p.variant, bld: this.stage });
+    }
+    for (let t = 0; t < 2; t++) if (this.follow[t] >= 0 && s.tick >= this.follow[t]) {
+      this.follow[t] = -1;
+      this.level[t] = Math.min(this.stage, this.level[t] + 1);
+      s.eco.events.push({ kind: "shift", text: "follow", unit: t });
+    }
+  }
+  /** Ändrar kartan: havsnivå, vattenrutor, byggnader, fyndigheter och nya fyndigheter. */
+  apply(variant) {
+    this.init();
+    const s = this.sim, g = s.grid, n = g.n, e = s.eco;
+    const old = this.water;
+    const base = this.base;
+    if (variant === 2) {
+      this.storm();
+      return;
+    }
+    const newSea = this.nextSea(variant);
+    const nw = new Uint8Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) nw[j * n + i] = isWaterAt(g.ox + i + 0.5, g.oz + j + 0.5, newSea) ? 1 : 0;
+    for (const p of s.harbor.ports) if (p.done[4]) {
+      for (let dx = -13; dx <= 9; dx++) for (let dz = -1; dz <= 1; dz++) nw[(Math.floor(p.z) - g.oz + dz) * n + Math.floor(p.x) - g.ox + dx] = 1;
+    }
+    const flooded = [], dried = [];
+    for (let k = 0; k < n * n; k++) {
+      if (old[k] === nw[k]) continue;
+      if (nw[k]) {
+        g.blocked[k] = 1;
+        flooded.push(k);
+      } else if (!base[k] && !e.occupied(k)) {
+        g.blocked[k] = 0;
+        dried.push(k);
+      }
+    }
+    if (!this.diff) this.diff = new Int8Array(n * n);
+    for (let k = 0; k < n * n; k++) this.diff[k] = nw[k] === this.initWater[k] ? 0 : nw[k] ? 1 : -1;
+    this.changed = [...flooded, ...dried].map((k) => ({ x: g.ox + k % n + 0.5, z: g.oz + (k / n | 0) + 0.5 }));
+    g.water = nw;
+    this.water = nw;
+    this.sea = newSea;
+    s.harbor.syncGrid();
+    for (const b of e.buildings) {
+      if (b.dead) continue;
+      const c = s.cellOf(b.x, b.z);
+      if (c.i >= 0 && c.j >= 0 && c.i < n && c.j < n && nw[c.j * n + c.i] && old[c.j * n + c.i] === 0) e.destroy(b.id);
+    }
+    s.relocateBlocked();
+    e.nodes.forEach((nd, k) => {
+      if (!nd.alive || nd.kind === "field") return;
+      const c = s.cellOf(nd.x, nd.z);
+      const wet = c.i >= 0 && c.j >= 0 && nw[c.j * n + c.i] && !old[c.j * n + c.i];
+      const dies = wet || variant === 1 && nd.kind === "bus" && nd.idx % 5 < 3 || variant === 0 && nd.kind === "ore" && heightAt(nd.x, nd.z) < newSea + 0.9;
+      if (dies) {
+        nd.alive = false;
+        e.events.push({ kind: "depleted", node: k });
+      }
+    });
+    const add = (cells, make, max, gap, ok) => {
+      const picked = [];
+      for (const k of cells) {
+        if (picked.length >= max) break;
+        if (!ok(k)) continue;
+        const x = g.ox + k % n + 0.5, z = g.oz + (k / n | 0) + 0.5;
+        if (picked.some((p) => Math.hypot(p.x - x, p.z - z) < gap)) continue;
+        picked.push({ x, z });
+        const nd = make(x, z);
+        e.nodes.push(nd);
+        e.events.push({ kind: "node", node: e.nodes.length - 1 });
+      }
+    };
+    const freeNb = (k) => {
+      let c = 0;
+      for (const d of [1, -1, n, -n]) {
+        const q = k + d;
+        if (q >= 0 && q < n * n && !g.blocked[q]) c++;
+      }
+      return c;
+    };
+    if (variant === 1) add(dried, (x, z) => ({ x, z, type: NT_ORE, kind: "ore", idx: -1, amt: 500, alive: true, reach: 2.4, bld: -1 }), 6, 11, (k) => freeNb(k) >= 3);
+    else add(flooded, (x, z) => ({ x, z, type: NT_MAT, kind: "reed", idx: -1, amt: 250, alive: true, reach: 2.6, bld: -1 }), 14, 7, (k) => freeNb(k) >= 1);
+    void NT_FIELD;
+  }
+  /** Storm (Havsvandrarna): en del av skogen rycks upp och nya lundar skjuter upp på öppna platser. Havet står still. */
+  storm() {
+    this.init();
+    const s = this.sim, g = s.grid, n = g.n, e = s.eco;
+    this.changed = [];
+    e.nodes.forEach((nd, k) => {
+      if (nd.alive && (nd.kind === "cyp" || nd.kind === "oli" || nd.kind === "pin") && (nd.idx * 7 + k) % 5 < 2) {
+        nd.alive = false;
+        this.changed.push({ x: nd.x, z: nd.z });
+        e.events.push({ kind: "depleted", node: k });
+      }
+    });
+    const home = e.buildings[0], foe = e.buildings.find((b) => b.team === 1 && !b.dead) ?? home;
+    let made = 0;
+    for (let r = 10; r < 60 && made < 10; r += 5) for (let a = 0; a < 6.3 && made < 10; a += 0.7) {
+      const base = made % 2 ? foe : home;
+      const x = Math.round(base.x + Math.cos(a + r) * r) + 0.5, z = Math.round(base.z + Math.sin(a + r) * r) + 0.5;
+      const c = s.cellOf(x, z);
+      if (c.i < 1 || c.j < 1 || c.i >= n - 1 || c.j >= n - 1 || g.blocked[c.j * n + c.i] || e.canPlace(2, x, z, 0)) continue;
+      if (e.nodes.some((q) => q.alive && Math.hypot(q.x - x, q.z - z) < 6)) continue;
+      e.nodes.push({ x, z, type: 1, kind: "sapl", idx: -1, amt: 60, alive: true, reach: 2.2, bld: -1 });
+      e.events.push({ kind: "node", node: e.nodes.length - 1 });
+      this.changed.push({ x, z });
+      made++;
+    }
+    s.invalidateFlows();
+  }
+  hash(mix) {
+    mix(this.stage);
+    mix(this.level[0] * 3 + this.level[1]);
+    mix(Math.round(this.sea * 100));
+    mix(this.pending ? this.pending.at : 0);
+  }
+};
 
 // src/sim/sim.ts
 var TICK_HZ = 20;
@@ -2301,6 +3055,7 @@ function expand(a, size, fill = 0) {
 var Sim = class {
   constructor(gridIn, cap = 1200) {
     this.research = new Research(this);
+    this.harbor = new Harbors(this);
     this.tick = 0;
     this.count = 0;
     this.log = [];
@@ -2409,6 +3164,7 @@ var Sim = class {
     if (theirs) put(1, theirs.x, theirs.z + 9);
     e.autoStart(0);
     e.autoStart(1);
+    this.harbor.setup();
   }
   setupVillage() {
     this.eco.setupWorld(cosA, sinA);
@@ -2611,7 +3367,25 @@ var Sim = class {
       if (!queue.length) this.routes.delete(i);
     }
   }
+  relocateBlocked() {
+    const s = this, e = s.eco, g = s.grid, n = g.n;
+    for (let i = 0; i < s.count; i++) {
+      if (!s.combat.alive[i]) continue;
+      if (s.blockedFx(s.x[i], s.z[i])) {
+        const c = s.cellOf(s.x[i] / FX, s.z[i] / FX);
+        const cell = s.freeCell(c.i, c.j);
+        s.x[i] = s.px[i] = (g.ox + cell % n + 0.5) * FX | 0;
+        s.z[i] = s.pz[i] = (g.oz + (cell / n | 0) + 0.5) * FX | 0;
+        s.ord[i] = 0;
+        e.clear(i);
+      }
+    }
+  }
   applyCmd(c) {
+    if (c.type === "harbor") {
+      this.harbor.act(c.team ?? 0, c.kind ?? -1);
+      return;
+    }
     const e = this.eco;
     if (c.type === "research") {
       this.research.choose(c.team ?? 0, c.kind);
@@ -2735,6 +3509,7 @@ var Sim = class {
     this.eco.step();
     this.combat.step();
     this.skifte.step();
+    this.harbor.step();
     this.villages.step();
     if (this.tick % 4 === 0) this.fog.step();
     if (this.winner < 0) {
@@ -2919,6 +3694,7 @@ var Sim = class {
     this.fog.hash(mix);
     this.skifte.hash(mix);
     this.villages.hash(mix);
+    this.harbor.hash(mix);
     for (let i = 0; i < this.count; i++) {
       mix(this.x[i]);
       mix(this.z[i]);
@@ -2996,6 +3772,7 @@ function fields(source, skip = []) {
   return Object.fromEntries(Object.entries(source).filter(([name]) => name !== "sim" && !skip.includes(name)));
 }
 var transient = [
+  "harbor",
   "eco",
   "combat",
   "grid",
@@ -3020,6 +3797,7 @@ function snapshot(s) {
     core: fields(s, transient),
     blocked: s.grid.blocked,
     water: s.grid.water,
+    harbor: fields(s.harbor),
     eco: fields(s.eco, ["events"]),
     combat: fields(s.combat),
     fog: fields(s.fog, ["offs"]),
@@ -3042,6 +3820,7 @@ function restore(grid, raw) {
   copy(s, d.core, transient);
   s.grid.blocked = d.blocked;
   s.grid.water = d.water;
+  if (d.harbor) copy(s.harbor, d.harbor);
   copy(s.eco, d.eco, ["events"]);
   copy(s.combat, d.combat);
   copy(s.fog, d.fog, ["offs"]);
@@ -3056,351 +3835,8 @@ function restore(grid, raw) {
   }
   s.invalidateFlows();
   if (s.hash() !== d.hash) throw new Error("Sparfilens tillst\xE5nd st\xE4mmer inte");
+  if (!d.harbor) s.harbor.setup();
   return s;
-}
-
-// src/sim/coast.ts
-var chapters = ["Den sista f\xE4rjan", "Saltets pris", "Barnen vid sundet"];
-var settlements = ["Salthamn", "H\xF6jden"];
-var projects = [
-  { title: "Kaj", cost: 65, duration: 32, tip: "En kaj p\xE5 varje sida \xF6ppnar f\xE4rjan n\xE4r v\xE4gen bryts." },
-  { title: "Fiskeb\xE5t", cost: 42, duration: 25, tip: "Kr\xE4ver kaj. Ger 3 extra mat var tionde sekund." },
-  {
-    title: "Vall",
-    cost: 145,
-    duration: 55,
-    tip: "Skyddar b\xE5da sidors v\xE4g vid normalt h\xF6gvatten. Skyddar ditt lager."
-  },
-  { title: "H\xF6gbro", cost: 195, duration: 80, tip: "T\xE5l alla floder. B\xE5da byarna f\xE5r fri passage." },
-  {
-    title: "Kanal",
-    cost: 70,
-    duration: 35,
-    tip: "Med kaj kan du trafikera andra stranden utan en andra kaj. Ger 2 extra mat per fiske."
-  },
-  {
-    title: "P\xE5lhus",
-    cost: 55,
-    duration: 30,
-    tip: "R\xE4ddar lagret och ger 3 mat fr\xE5n odling i br\xE4ckt vatten var tionde sekund vid flod."
-  },
-  {
-    title: "Flytta lager",
-    cost: 40,
-    duration: 25,
-    tip: "Skyddar maten och r\xE4ddar familjerna. Sk\xF6rden stannar under flytten."
-  }
-];
-var jobs = ["Mat", "Virke", "Handel"];
-var folkSkill = [
-  "Vall \u221240 virke",
-  "Flytt f\xF6r 10 virke p\xE5 10 s",
-  "Kaj \u221225 virke",
-  "P\xE5lhus \u221230 virke"
-];
-var actions = [...jobs, ...projects.map((p) => p.title), "Ge l\xF6fte", "Leverera"];
-var duration = 600;
-function weekId(date = /* @__PURE__ */ new Date()) {
-  return Math.floor((date.getTime() - Date.UTC(2026, 0, 5)) / 6048e5);
-}
-function town(folk, reputation, saved) {
-  return {
-    folk,
-    food: saved ? 95 : 65,
-    wood: 72,
-    people: 30,
-    focus: 0,
-    trust: reputation,
-    done: projects.map(() => false),
-    work: -1,
-    ready: 0,
-    promise: 0,
-    lost: false,
-    deliveries: 0,
-    exports: 0,
-    bonus: 0,
-    hunger: 0,
-    previous: saved
-  };
-}
-function createCoast(mode, chapter = 0, folk = 0, memory, week = weekId()) {
-  const weekly = mode === "weekly";
-  if (weekly) {
-    chapter = 0;
-    folk = (week % 4 + 4) % 4;
-    memory = void 0;
-  }
-  const seed = weekly ? Math.abs(week * 7919 + 17) : 73;
-  const tideAt = weekly ? 300 + seed % 61 : [360, 300, 240][chapter];
-  const towns = [0, 1].map(
-    (i) => town(mode === "duel" ? folk : (folk + 2 * i) % 4, memory?.trust[i] ?? 50, !!memory?.saved[i])
-  );
-  return {
-    v: 1,
-    mode,
-    seed,
-    chapter,
-    week,
-    towns,
-    sec: 0,
-    tideAt,
-    tide: 0,
-    previousRoute: memory?.route ?? "",
-    freight: [],
-    log: [],
-    interrupted: 0,
-    rescued: 0,
-    restored: -1,
-    connected: 0,
-    broken: 0,
-    surge: false,
-    end: "",
-    winner: -1,
-    nextShipment: 20,
-    lostStores: 0
-  };
-}
-function cost(t, k) {
-  const special = [2, 6, 0, 5][t.folk];
-  const discount = k === special ? [40, 30, 25, 30][t.folk] : 0;
-  return Math.max(5, projects[k].cost - discount + (t.trust < 40 ? 15 : t.trust >= 75 ? -10 : 0));
-}
-function buildTime(t, k) {
-  return k === 6 && t.folk === 1 ? 10 : projects[k].duration;
-}
-function route(s) {
-  if (s.towns.some((t) => t.done[3])) return "H\xF6gbro";
-  if (!s.tide) return "Landv\xE4g";
-  if (s.tide === 1 && s.towns.some((t) => t.done[2])) return "Vallv\xE4g";
-  if (s.towns.some((t) => t.done[4] && t.done[0])) return "Kanal";
-  if (s.towns.every((t) => t.done[0])) return "F\xE4rja";
-  return "";
-}
-function protectedStore(t) {
-  return t.done[2] || t.done[5] || t.done[6];
-}
-function note(s, text) {
-  s.log.push({
-    at: s.sec,
-    text,
-    route: route(s),
-    people: s.towns[0].people + s.towns[1].people,
-    food: s.towns[0].food + s.towns[1].food,
-    tide: s.tide
-  });
-}
-function request(s, i) {
-  const t = s.towns[i];
-  const amount = (i ? 45 : 35) + (t.trust < 40 ? 10 : 0);
-  const reward = i ? "70 virke" : t.done[0] || t.work === 0 ? "65 virke" : "en f\xE4rdig kaj";
-  return { amount, resource: i ? "virke" : "mat", reward, name: i ? "Skogsby" : "Fyr\xF6n" };
-}
-function reason(s, side, action) {
-  const t = s.towns[side];
-  if (!t || !Number.isInteger(action) || !actions[action] || s.end) return "Ogiltigt val";
-  if (action < 3) return "";
-  if (action === 10) {
-    if (s.mode === "duel") return "Inga avtal i duell";
-    if (t.promise) return "L\xF6ftet \xE4r redan behandlat";
-    if (s.sec < 90 || s.sec >= s.tideAt) return "Erbjudandet g\xE4ller fr\xE5n 1:30 till f\xF6rsta floden";
-    return "";
-  }
-  if (action === 11) {
-    if (t.promise !== 1) return "Ge f\xF6rst ett l\xF6fte";
-    if ((side ? t.wood : t.food) < request(s, side).amount) return "Otillr\xE4ckligt f\xF6rr\xE5d";
-    return "";
-  }
-  const k = action - 3;
-  if (t.done[k]) return "F\xE4rdig";
-  if (k === 3 && s.towns.some((o) => o.done[3] || o.work === 3)) return "H\xF6gbron \xE4r gemensam";
-  if (t.work >= 0) return "Byggarna \xE4r upptagna";
-  if ((k === 1 || k === 4) && !t.done[0]) return "Bygg en kaj f\xF6rst";
-  if (k === 6 && t.lost) return "Lagret \xE4r f\xF6rst\xF6rt";
-  if (t.wood < cost(t, k)) return "Mer virke beh\xF6vs";
-  return "";
-}
-function act(s, side, action) {
-  if (reason(s, side, action)) return false;
-  const t = s.towns[side], n = settlements[side];
-  if (action < 3) {
-    t.focus = action;
-    return true;
-  }
-  if (action === 10) {
-    t.promise = 1;
-    note(s, n + " lovade att hj\xE4lpa " + request(s, side).name);
-  } else if (action === 11) {
-    const req = request(s, side);
-    if (side) {
-      t.wood -= req.amount;
-      t.wood += 70;
-    } else {
-      t.food -= req.amount;
-      if (t.done[0] || t.work === 0) t.wood += 65;
-      else t.done[0] = true;
-    }
-    t.promise = 2;
-    t.trust = Math.min(100, t.trust + 30);
-    note(s, req.name + " tackade " + n + " \xB7 f\xF6rtroende +30");
-  } else {
-    const k = action - 3;
-    t.wood -= cost(t, k);
-    t.work = k;
-    t.ready = s.sec + buildTime(t, k);
-  }
-  return true;
-}
-function score(s, side) {
-  const t = s.towns[side];
-  return t.people * 10 + t.exports * 8 + t.deliveries * 4 + t.trust + Math.min(100, t.food) + t.bonus;
-}
-function memoryOf(s) {
-  return {
-    trust: s.towns.map((t) => t.trust),
-    saved: s.towns.map((t) => !t.lost),
-    route: route(s),
-    chapter: s.chapter,
-    folk: s.towns[0].folk
-  };
-}
-function partner(s) {
-  const t = s.towns[1];
-  if (s.sec >= 90 && s.sec < s.tideAt && t.wood >= 45 && !t.promise) {
-    act(s, 1, 10);
-    act(s, 1, 11);
-  }
-  if (t.work < 0) {
-    if (!t.done[0]) act(s, 1, 3);
-    else if (!t.done[6] && !t.lost) act(s, 1, 9);
-    else if (!t.done[1]) act(s, 1, 4);
-  }
-  t.focus = t.food < (s.tide ? 72 : 48) ? 0 : t.wood < 70 ? 1 : 2;
-}
-function flood(s, tide) {
-  s.tide = tide;
-  const crossing = route(s);
-  for (const cargo of s.freight) cargo.route = crossing;
-  if (!tide) {
-    note(s, "Vattnet drar sig tillbaka");
-    return;
-  }
-  for (const [i, t] of s.towns.entries()) {
-    if (t.promise === 1) {
-      t.promise = 3;
-      t.trust = Math.max(0, t.trust - 30);
-      note(s, settlements[i] + " br\xF6t sitt l\xF6fte \xB7 f\xF6rtroende \u221230");
-    }
-    if (!protectedStore(t) && !t.lost) {
-      t.lost = true;
-      t.food = Math.floor(t.food / 2);
-      t.people -= Math.min(5, t.people);
-      s.lostStores++;
-      note(s, settlements[i] + " f\xF6rlorade lagret och halva maten");
-    }
-  }
-  if (!crossing) {
-    s.interrupted += s.freight.length;
-    s.freight = [];
-  }
-  note(s, (tide === 2 ? "Stormflod" : "Flod") + " \xB7 " + (crossing || "leden \xE4r bruten"));
-}
-function supplies(s, t) {
-  if (t.people <= 0) return;
-  const harvest = t.work === 6 ? 0 : t.focus === 0 ? 10 : t.focus === 1 ? 1 : 4;
-  const fish = t.done[1] ? t.done[4] ? 5 : 3 : 0;
-  t.food += harvest + fish + (s.tide && t.done[5] ? 3 : 0) - 6 - (s.chapter === 1 ? 1 : 0) - (s.tide ? s.tide === 2 ? 6 : 3 : 0);
-  t.wood += t.focus === 1 ? 8 : t.focus === 0 ? 1 : 3;
-  if (t.food < 0) {
-    t.hunger++;
-    t.people = Math.max(0, t.people - 2);
-    t.food = 0;
-  }
-}
-function maxLoss(s) {
-  return s.mode === "weekly" || s.chapter > 0 ? 0 : 1;
-}
-function nextFlood(s) {
-  if (s.sec < s.tideAt) return s.tideAt;
-  return (s.chapter === 2 || s.mode === "weekly") && s.sec < 540 ? 540 : 0;
-}
-function outlook(s) {
-  const end = Math.min(duration, s.sec + 60);
-  const copy2 = structuredClone(s);
-  while (copy2.sec < end && !copy2.end) stepCoast(copy2);
-  return { route: route(copy2), shortages: copy2.towns.map((t, i) => t.hunger > s.towns[i].hunger) };
-}
-function stepCoast(s) {
-  if (s.end) return;
-  const sec = ++s.sec;
-  if ((s.mode === "solo" || s.mode === "weekly") && sec % 5 === 0) partner(s);
-  s.towns.forEach((t, i) => {
-    if (t.work >= 0 && sec >= t.ready) {
-      t.done[t.work] = true;
-      note(s, settlements[i] + " \xB7 " + projects[t.work].title + " klar");
-      t.work = -1;
-    }
-  });
-  if (sec === 90 && s.mode !== "duel") note(s, "Fyr\xF6n och Skogsby ber om hj\xE4lp");
-  if (sec === s.tideAt - 60) note(s, "Fyren varnar \xB7 en minut kvar");
-  if (sec === s.tideAt) flood(s, 1);
-  if (s.chapter === 2 || s.mode === "weekly") {
-    if (sec === 420) flood(s, 0);
-    if (sec === 480) {
-      s.surge = true;
-      note(s, "Stormflod om en minut \xB7 vallen r\xE4cker inte");
-    }
-    if (sec === 540) flood(s, 2);
-  }
-  if (sec % 10 === 0) for (const t of s.towns) supplies(s, t);
-  const road = route(s);
-  if (road) for (const cargo of s.freight) cargo.route = road;
-  if (sec >= s.tideAt) {
-    if (road) {
-      s.connected++;
-      if (s.restored < 0) {
-        s.restored = sec;
-        note(s, "F\xF6rbindelsen fungerar via " + road.toLowerCase());
-      }
-    } else s.broken++;
-  }
-  for (const ship of s.freight) {
-    if (sec !== ship.arrival) continue;
-    const source = s.towns[ship.from], target = s.towns[1 - ship.from];
-    source.exports++;
-    target.food += ship.amount;
-    target.deliveries++;
-    if (sec >= s.tideAt) {
-      source.bonus += 6;
-      s.rescued++;
-    }
-  }
-  s.freight = s.freight.filter((o) => o.arrival > sec);
-  if (sec >= s.nextShipment && sec + 16 <= duration) {
-    s.nextShipment += 20;
-    if (!road) s.interrupted++;
-    else
-      s.towns.forEach((t, i) => {
-        const amount = t.focus === 2 ? 10 : 5;
-        if (t.food < 18 + amount || !t.people) return;
-        if (t.focus === 2) {
-          t.wood += 5;
-          t.bonus += 5;
-        }
-        t.food -= amount;
-        s.freight.push({ from: i, sent: sec, route: road, arrival: sec + 16, amount });
-      });
-  }
-  if (sec === duration || s.towns.some((t) => !t.people)) {
-    if (s.mode === "duel") {
-      s.winner = score(s, 0) === score(s, 1) ? -1 : Number(score(s, 1) > score(s, 0));
-      s.end = s.winner < 0 ? "Lika po\xE4ng" : settlements[s.winner] + " vinner";
-    } else {
-      const ok = road && s.rescued >= 4 && s.towns.every((t) => t.people >= 20 && t.food > 0) && s.broken <= 100 && s.lostStores <= maxLoss(s);
-      s.winner = ok ? 0 : 1;
-      s.end = ok ? "Kusten \xF6verlevde" : "F\xF6rs\xF6rjningen brast";
-    }
-    note(s, s.end);
-  }
 }
 export {
   Ai,
@@ -3429,6 +3865,7 @@ export {
   GRID_N,
   HIRE_TICKS,
   HP,
+  Harbors,
   LEAGUE_NEED,
   LEAGUE_TICKS,
   LEVELS,
@@ -3467,9 +3904,11 @@ export {
   WARN_TICKS,
   act,
   actions,
+  amount,
   buildTime,
   buildWorldGrid,
   chapters,
+  closure,
   cost,
   createCoast,
   duration,
@@ -3478,6 +3917,8 @@ export {
   expand,
   folkSkill,
   goalLine,
+  harborActions,
+  harborHints,
   isWaterAt,
   jobs,
   makeCfg,
@@ -3486,8 +3927,11 @@ export {
   nextFlood,
   note,
   outlook,
+  partners,
+  price,
   projects,
   protectedStore,
+  protects,
   reason,
   request,
   reseed,
@@ -3495,6 +3939,7 @@ export {
   restore,
   route,
   score,
+  seconds,
   settlements,
   setupMission,
   snapshot,

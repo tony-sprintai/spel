@@ -147,6 +147,7 @@ export class EcoView {
     }
     if (ban.style.display === 'block') pop.style.display = 'none';
     btn.style.display = sk.level[0] >= MAXL || (!lead && !fol && sk.follow[0] < 0 && !sk.pending) || sim.winner >= 0 ? 'none' : 'inline-block';
+    if (!cost) {btn.style.display='none'; pop.style.display='none'; return;}
     if (lead) { btn.textContent = `Skifte ${ROMAN[sk.stage]}`; btn.title = cost ? fmt(cost) : ''; btn.classList.add('go'); }
     else if (fol) { const left = Math.max(0, Math.ceil((1800 - (sim.tick - sk.lastDone)) / 20)); btn.textContent = left > 0 ? `Eftersken: halv kostnad ${left} s` : 'Lär Skiftet'; btn.title = cost ? fmt(cost) : ''; btn.classList.toggle('go', left > 0); }
     else btn.style.display = 'none';

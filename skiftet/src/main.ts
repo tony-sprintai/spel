@@ -7,7 +7,9 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { buildTerrain, buildHeightTexture, shared } from './terrain';
 import { Ai, makeCfg, MISSIONS, FOLK, TRACKS } from './sim';
 import { sfx } from './audio';
-import { buildWater, waterUniforms } from './water';
+import { harborScene } from './harborview';
+import { harborPanel } from './harborpanel';
+import { buildWater, waterUniforms, coastalReflection } from './water';
 import { Atmosphere } from './sky';
 import { buildProps, buildAO, treePositions } from './props';
 import { buildAll, buildingUniforms, ship } from './buildings';
@@ -61,6 +63,9 @@ const sailing = mkShip();
 // --- liv i världen
 const crowd = new Crowd(scene, 120);
 const view = new SimView(scene, rc, canvas, bld.objects, propsRes.hide);
+const coastScene = harborScene(scene,view,terrain,rc.cam);
+const panelUpdate = harborPanel(view);
+const reflect = coastalReflection(scene,water,renderer);
 let stressPos: { cx: number; cz: number } | null = null;
 
 // --- kvalitet
@@ -126,6 +131,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyP') { setPause(!view.paused); return; }
   if (e.code !== 'Escape') return;
   if (view.paused) setPause(false);
+  else if (!$('harborPanel').hidden) $('harborPanel').hidden=true;
   else if (!$('tracks').hidden) $('tracks').hidden = true;
   else if ($('skpop').style.display === 'flex') $('skpop').style.display = 'none';
   else if (view.ecoV.placing) view.ecoV.cancelPlace();
@@ -178,7 +184,13 @@ function frame() {
   measureFrame?.(dtRaw);
   rc.update(dt, shared.time.value);
   crowd.update(dt);
-  if (!measureFrame) view.update(dt, rc.dist);
+  if (!measureFrame) {
+    view.fogV.on = view.started;
+    view.update(dt, rc.dist);
+    coastScene(seaV,qual==='low',reduceMotion.matches);
+    panelUpdate();
+  }
+  reflect(qual==='high'&&view.started&&rc.target.x<5);
   const t = shared.time.value;
   gulls.mesh.visible = qual !== 'low' && !reduceMotion.matches;
   if (gulls.mesh.visible) gulls.update(t + shared.tide.value.y * 6);
@@ -209,8 +221,11 @@ const folk = $('folk') as HTMLSelectElement;
 FOLK.forEach((f, i) => folk.add(new Option(f.name, String(i))));
 const showFolk = () => { $('folkinfo').textContent = FOLK[folk.selectedIndex].info; };
 folk.onchange = showFolk; showFolk();
+$('seaLearn').onclick = () => { location.search='?start=1&camp='+MISSIONS.findIndex(m=>m.goal==='harbor'); };
+$('speedGame').onclick = () => { view.speed = view.speed===4 ? 1 : view.speed*2; $('speedGame').textContent=view.speed+'×'; };
 $('learn').onclick = () => { location.href = location.pathname + '?start=1&camp=0'; };
 $('science').onclick = () => {
+  $('harborPanel').hidden=true;
   const box = $('tracks'), r = view.sim.research;
   if (!box.hidden) { box.hidden = true; return; }
   $('skpop').style.display = 'none';
@@ -294,8 +309,8 @@ $('tomenu').onclick = () => { location.href = location.pathname + '?seed=' + map
 // kampanj: sju uppdrag, nästa låses upp när förra vunnits
 {
   const done = SimView.campDone(); const box = $('camp');
-  box.innerHTML = '<div style="font-size:13px;opacity:.8;margin-bottom:4px">Kampanj</div>' + MISSIONS.map((m, i) => `<button data-c="${i}" ${i > done ? 'disabled style="opacity:.4"' : ''} style="margin:2px">${i + 1}. ${m.name}</button>`).join('');
-  box.querySelectorAll('button').forEach(b => (b as HTMLElement).onclick = () => { const i = parseInt((b as HTMLElement).dataset.c!, 10); if (i > done) return; location.href = location.pathname + `?start=1&camp=${i}`; });
+  box.innerHTML = '<div style="font-size:13px;opacity:.8;margin-bottom:4px">Kampanj</div>' + MISSIONS.map((m, i) => `<button data-c="${i}" ${i > done && m.goal!=='harbor' ? 'disabled style="opacity:.4"' : ''} style="margin:2px">${i + 1}. ${m.name}</button>`).join('');
+  box.querySelectorAll('button').forEach(b => (b as HTMLElement).onclick = () => { const i = parseInt((b as HTMLElement).dataset.c!, 10); if (i > done && MISSIONS[i].goal!=='harbor') return; location.href = location.pathname + `?start=1&camp=${i}`; });
   $('nextm').onclick = () => { location.href = location.pathname + `?start=1&camp=${view.camp + 1}`; };
 }
 
