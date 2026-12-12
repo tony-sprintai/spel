@@ -1,10 +1,13 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { WORLD } from './world';
 import { theme } from './theme';
 import { shared } from './terrain';
 import { GLSL_NOISE } from './glsl';
 
 export const waterUniforms = {
+  uRain: { value: 0 }, uReflect: { value: 0 },
+  uMirror: { value: null as THREE.Texture | null }, uProjection: { value: new THREE.Matrix4() },
   uTime: shared.time, uSun: shared.sunDir,
   uShallow: { value: new THREE.Color(theme.waterShallow) }, uDeep: { value: new THREE.Color(theme.waterDeep) },
   uFoam: { value: new THREE.Color(theme.foam) },
@@ -27,7 +30,9 @@ export function buildWater(heightTex: THREE.Texture) {
       precision highp float;
       varying vec3 vWP;
       uniform float uSea, uTime, uWorld, uFogDen, uLight; uniform vec3 uSun, uShallow, uDeep, uFoam, uSkyH, uSkyZ, uSunCol, uFogCol;
-      uniform sampler2D uHeight;
+      uniform sampler2D uHeight, uMirror;
+      uniform mat4 uProjection;
+      uniform float uRain, uReflect;
       ${GLSL_NOISE}
       vec2 wave(vec2 p, vec2 dir, float freq, float spd, float t){ float ph = dot(p,dir)*freq + t*spd; return dir*cos(ph)*freq; }
       void main(){
@@ -43,6 +48,7 @@ export function buildWater(heightTex: THREE.Texture) {
         g += wave(p, normalize(vec2(0.7,-0.8)), 1.7, 2.1, t)*0.04;
         g += (vec2(vnoise(p*2.2+t*0.35), vnoise(p*2.2+17.0-t*0.3))-0.5)*0.10;
         // vågor rullar mot stranden: tonas ner på djupt vatten
+        g *= 1.0+uRain*0.68;
         vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
         vec3 V = normalize(cameraPosition - vWP);
         float fres = pow(1.0 - max(dot(n,V),0.0), 3.5);
@@ -53,6 +59,13 @@ export function buildWater(heightTex: THREE.Texture) {
         // ljusbrytning ger lite ljusare vatten nära ytan
         body *= 0.93 + 0.14*vnoise(p*0.8 + t*0.12);
         vec3 col = mix(body, refl, fres*0.85);
+        if(uReflect>.5){
+          vec4 uvw=uProjection*vec4(vWP.x,-vWP.z,0.,1.);
+          vec2 uvR=uvw.xy/uvw.w+g*vec2(.023,.055);
+          vec3 mirror=texture2D(uMirror,clamp(uvR,.001,.999)).rgb;
+          col=mix(col,mirror,clamp(.19+fres*.28,.19,.4));
+        }
+        col*=1.-uRain*.18;
         // sol
         vec3 H = normalize(uSun + V);
         float spec = pow(max(dot(n,H),0.0), 220.0)*2.2 + pow(max(dot(n,H),0.0), 30.0)*0.12;
@@ -62,7 +75,7 @@ export function buildWater(heightTex: THREE.Texture) {
         col += uSunCol*caus*(1.0-d01)*0.10*uLight;
         // skum längs stranden
         float band = 0.30 + 0.12*sin(t*0.9 + p.x*0.35 + p.y*0.2) + 0.1*vnoise(p*1.7 + t*0.2);
-        float foam = smoothstep(band, band*0.35, depth) * smoothstep(-0.02, 0.04, depth);
+        float foam = (1.0 - smoothstep(band*0.35, band, depth)) * smoothstep(-0.02, 0.04, depth);
         float lace = smoothstep(0.35, 0.7, vnoise(p*4.5 + vec2(t*0.2,0.0)));
         foam *= 0.55 + 0.6*lace;
         float surf = smoothstep(0.0, 0.5, depth) * (1.0 - smoothstep(0.5, 1.1, depth));
@@ -84,4 +97,28 @@ export function buildWater(heightTex: THREE.Texture) {
   m.position.y = 0;
   m.renderOrder = 2;
   return m;
+}
+
+// Spegelpasset används bara nära vatten i hög kvalitet. Samma spegelkamera som vid sundet.
+export function coastalReflection(scene: THREE.Scene, sea: THREE.Mesh, renderer: THREE.WebGLRenderer) {
+  const available=!!renderer.extensions.get('EXT_color_buffer_float');
+  const plane=new Reflector(new THREE.PlaneGeometry(WORLD*1.6,WORLD*1.6), {textureWidth:640,textureHeight:448,multisample:0});
+  plane.rotation.x=-Math.PI/2;
+  plane.renderOrder=-50;
+  const material=plane.material as THREE.ShaderMaterial;
+  material.colorWrite=false;material.depthWrite=false;
+  waterUniforms.uProjection.value=material.uniforms.textureMatrix.value;
+  waterUniforms.uMirror.value=plane.getRenderTarget().texture;
+  const draw=plane.onBeforeRender;
+  plane.onBeforeRender=function(...args){
+    sea.visible=false;
+    try{draw.apply(plane,args);}
+    finally{sea.visible=true;}
+  };
+  scene.add(plane);
+  return (on:boolean)=>{
+    plane.visible=available&&on;
+    plane.position.y=sea.position.y;
+    waterUniforms.uReflect.value=Number(plane.visible);
+  };
 }

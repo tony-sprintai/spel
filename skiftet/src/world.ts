@@ -105,8 +105,9 @@ export const FOOT: { id: string; hw: number; hd: number; cz: number; r?: number 
   { id: 'store', hw: 4.4, hd: 3.3, cz: 0 }, { id: 'barracks', hw: 6.3, hd: 3.5, cz: -0.8 },
   { id: 'tower', hw: 0, hd: 0, cz: 0, r: 2.9 },
 ];
-export function footprintBlocked(x: number, z: number, margin = 0): boolean {
+export function footprintBlocked(x: number, z: number, margin = 0, only?: string): boolean {
   for (const f of FOOT) {
+    if (only && f.id !== only) continue;
     const p = place(f.id); const dx = x - p.x, dz = z - p.z;
     if (f.r) { if (Math.hypot(dx, dz) < f.r + margin) return true; continue; }
     const c = Math.cos(p.rot), s = Math.sin(p.rot);
@@ -131,6 +132,11 @@ function pickEnemySite(): { x: number; z: number } | null {
     let good = true; let sl = 0;
     for (let a = 0; a < 16 && good; a++) for (const r of [6, 12, 17]) { const px = x + Math.cos(a * 0.3927) * r, pz = z + Math.sin(a * 0.3927) * r; const c = Math.floor(pz - O) * N + Math.floor(px - O); if (!ok[c] || !seen[c]) { good = false; break; } sl += slopeAt(px, pz); }
     if (!good || heightAt(x, z) < 1.2) continue;
+    // Kransen kan vara plan trots ett hinder mitt i Hjärtats 14 × 12 rutor.
+    for (let j = z - O - 6; j < z - O + 6 && good; j++)
+      for (let i = x - O - 7; i < x - O + 7; i++)
+        if (!ok[j * N + i] || !seen[j * N + i]) { good = false; break; }
+    if (!good) continue;
     const sc = Math.min(d, MAP_SIZE ? 120 : 70) - sl * 2 - Math.abs(d - DIDEAL) * 0.2; if (sc > bs) { bs = sc; best = { x, z }; }
   }
   return best;

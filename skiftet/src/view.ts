@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Sim, buildWorldGrid, SPEED, TICK_HZ, FX, UType } from './sim';
+import { Sim, snapshot, restore, SAVE_VERSION, buildWorldGrid, SPEED, TICK_HZ, FX, UType } from './sim';
 import { Crowd, UnitType, setTeamColors } from './units';
 import { setBuildingColors } from './buildings';
 import { VillageView } from './villageview';
@@ -23,6 +23,7 @@ const $ = (id: string) => document.getElementById(id)!;
 /** Kopplar den deterministiska simen till bilden: interpolering, markering, kommandon, minikarta. */
 export class SimView {
   sim: Sim; crowd: Crowd; ecoV: EcoView; fogV: FogView; cv: CombatView; selected = new Set<number>(); groups: number[][] = []; agents: any[] = [];
+  formation = 0; preview = -1;
   acc = 0; started = false; level = 1; private over = false; amoveMode = false; private lastGroupKey = ''; private lastGroupT = 0;
   private discs: THREE.InstancedMesh; private rings: THREE.InstancedMesh; private marker: THREE.Mesh; private markerT = 9;
   private box = $('selbox'); private down: { x: number; y: number; shift: boolean } | null = null; private boxing = false;
@@ -68,6 +69,7 @@ export class SimView {
   syncAgents() {
     const s = this.sim;
     for (let i = this.agents.length; i < s.count; i++) {
+      if (!s.combat.alive[i]) { this.agents[i] = null; continue; }
       const t = s.type[i], team = s.team[i];
       this.agents[i] = this.crowd.add({ type: TNAME[t], team: team ? 'B' : 'A', x: s.wx(i), z: s.wz(i), yaw: team ? Math.PI / 2 : -Math.PI / 2, mode: 'idle', speed: SPEED[t], loop: false, route: [] });
     }
@@ -92,51 +94,108 @@ export class SimView {
   bldPos(bi: number) { const b = this.sim.eco.buildings[bi]; return b ? new THREE.Vector3(b.x, heightAt(b.x, b.z) + 1.5, b.z) : null; }
   visible(i: number) { return this.sim.combat.alive[i] === 1 && (this.sim.team[i] === 0 || this.sim.fog.at(0, this.sim.wx(i), this.sim.wz(i)) === 2); }
 
-  // --- spara och ladda: simen är deterministisk, så ett sparat parti är nivå, tick och spelarens kommandon
-  private saveT = 0; private tipsT = 0; private tipOff = false; private tutIdx = 0; private replay: { tick: number; cmds: any[]; i: number } | null = null;
-  save() { try { localStorage.setItem('skiftet.save', JSON.stringify({ v: 4, map: MAP_SIZE, camp: this.camp, league: this.league, folks: this.folks, seed: (window as any).__seed, level: this.level, persona: this.persona, tick: this.sim.tick, log: this.sim.log.filter(c => !c.ai) })); } catch { /* fullt lager */ } }
-  static hasSave() { try { return !!localStorage.getItem('skiftet.save'); } catch { return false; } }
-  load() {
-    const raw = localStorage.getItem('skiftet.save'); if (!raw) return; const d = JSON.parse(raw);
-    if ((d.map | 0) !== MAP_SIZE && d.camp < 0) { location.href = location.pathname + '?seed=' + d.seed + (d.map ? '&map=1' : '') + '&load=1'; return; }
-    if (d.camp >= 0 && d.seed && d.seed === (window as any).__seed) { this.startMission(d.camp, false); this.replay = { tick: d.tick, cmds: d.log, i: 0 }; $('menu').style.display = 'none'; this.ecoV.toast('Laddar sparat uppdrag …'); return; } if (d.seed && d.seed !== (window as any).__seed) { location.href = location.pathname + '?seed=' + d.seed + '&load=1'; return; }
-    this.level = d.level; this.persona = d.persona ?? 0; this.folks = d.folks ?? [0, 1]; this.sim.folk = this.folks.slice(); this.applyColors(); if (d.league) this.enableLeague(); this.sim.ais.push(new Ai(this.sim, 1, makeCfg(d.level, this.persona))); this.replay = { tick: d.tick, cmds: d.log, i: 0 };
-    this.started = true; $('menu').style.display = 'none'; this.ecoV.toast('Laddar sparat parti …');
+  private saveT = 0; private tipsT = 0; private tipOff = false; private tutIdx = 0;
+  save(auto = false) {
+    if (!this.started || this.sim.winner >= 0) return false;
+    try {
+      const data = { v: SAVE_VERSION, map: MAP_SIZE, seed: (window as any).__seed,
+        level: this.level, persona: this.persona, state: snapshot(this.sim) };
+      localStorage.setItem(auto ? 'skiftet.auto5' : 'skiftet.manual5', JSON.stringify(data));
+      return true;
+    } catch { return false; }
   }
-  private stepReplay() {
-    const r = this.replay!; const end = performance.now() + 18;
-    while (this.sim.tick < r.tick && performance.now() < end) {
-      while (r.i < r.cmds.length && r.cmds[r.i].tick === this.sim.tick) { const { tick, ...c } = r.cmds[r.i++]; void tick; this.sim.command(c); }
-      this.sim.step();
+  static hasSave(auto = false) {
+    try { return !!localStorage.getItem(auto ? 'skiftet.auto5' : 'skiftet.manual5'); }
+    catch { return false; }
+  }
+  load(auto = false) {
+    try {
+      const raw = localStorage.getItem(auto ? 'skiftet.auto5' : 'skiftet.manual5');
+      if (!raw) throw new Error('Ingen sparfil');
+      const d = JSON.parse(raw);
+      if (d.v !== SAVE_VERSION || !Number.isInteger(d.seed) || ![0, 1].includes(d.map)) throw new Error('Version');
+      if (this.started || d.map !== MAP_SIZE || d.seed !== (window as any).__seed) {
+        location.href = location.pathname + '?seed=' + d.seed + (d.map ? '&map=1' : '') + '&load=' + (auto ? 'auto' : 'manual');
+        return;
+      }
+      const restored = restore(buildWorldGrid(), d.state);
+      const initialNodes = this.sim.eco.nodes.length;
+      this.sim = restored;
+      this.level = d.level; this.persona = d.persona;
+      this.folks = restored.folk.slice(); this.applyColors();
+      this.camp = restored.scn?.idx ?? -1;
+      this.league = restored.villages.on;
+      if (this.league) this.vv.build();
+      this.ecoV.restoreNodes(initialNodes);
+      this.started = true; $('menu').style.display = 'none';
+      this.ecoV.toast('Partiet laddat');
+    } catch {
+      $('saveError').textContent = 'Kunde inte läsa sparfilen. Prova den andra sparplatsen.';
     }
-    if (this.sim.tick >= r.tick) { this.replay = null; this.ecoV.toast('Partiet laddat'); }
   }
   private tips() {
     const e = this.sim.eco, s = this.sim; const el = $('tip2'); if (this.tipOff || this.sim.winner >= 0) { el.style.display = 'none'; return; }
     const pop = e.pop(0, false), cap = e.popCap(0); let gathering = 0, soldiers = 0; for (let i = 0; i < s.count; i++) if (s.team[i] === 0 && s.combat.alive[i]) { if (s.type[i] === 0 && e.job[i] >= 1 && e.job[i] <= 3) gathering++; else if (s.type[i] !== 0) soldiers++; }
     const idle = e.idleWorkers(0).length; const hearth = e.buildings[0];
-    const P = (f: (c: any) => boolean) => () => s.log.some(c => !c.ai && (c.team ?? 0) === 0 && f(c));
-    const steps: [string, () => boolean][] = [
-      ['Markera arbetare (vänsterklick eller dra en ruta) och högerklicka på en bärbuske, ett träd eller en åker.', P(c => c.type === 'gather')],
-      ['Klicka på Hjärtat och träna en arbetare (T). Fler arbetare ger mer Mat och Virke.', P(c => c.type === 'train' && c.utype === 0)],
-      ['Bygg ett Hus: markera arbetare, tryck H och klicka på marken. Huset höjer folkgränsen.', P(c => c.type === 'build' && c.kind === 1)],
-      ['Bygg en Kasern med K. Den behöver Virke.', P(c => c.type === 'build' && c.kind === 4)],
-      ['Klicka på Kasernen och träna soldater: Hållare, Kastare och Löpare (Löpare kräver Skifte).', P(c => c.type === 'train' && c.utype !== 0)],
-      ['Markera soldater, tryck C och klicka mot datorns bas långt bort: anfallsmarsch.', P(c => c.type === 'move' && c.amove)],
-      ['Skifte: ändra kartan med Skifte-knappen uppe i mitten. Vått eller Torrt, du har en minuts förvarning.', P(c => c.type === 'shift')],
+    if (s.scn && MISSIONS[s.scn.idx].goal==='harbor') {
+      const port=s.harbor.ports[0]; el.style.display='block';
+      $('showMe').hidden=false;
+      $('showMe').onclick=()=>{if ($('harborPanel').hidden) $('harborToggle').click(); $('seePort').click();};
+      $('tip2txt').textContent=port?.work===0?'Kajbygget pågår. Behåll 60 mat till Fyrön.':!port?.done[0]?'Öppna Hamn i resursraden. Bygg en kaj för att börja handla med Fyrön.':port.pledge!==2?'Välj Ge löfte och sedan Skicka hjälp i Hamn.':!port.done[2]&&!port.done[5]&&!port.done[6]?'Skydda hamnen med en vall, pålhus eller Flytta lager.':'Håll leden öppen. Försvara hamnen och lämna mat till färjan.';
+      return;
+    }
+    const p = s.progress;
+    type Step = [string, boolean, number?, string?];
+    const steps: Step[] = [
+      ['Markera en arbetare och högerklicka på ett träd eller en åker. Visa på kartan väljer en arbetare åt dig.', p.gathered, -1],
+      ['Markera Hjärtat, tryck T och vänta tills din nya arbetare är klar.', p.trained[0] > 0, BK.hearth, '[data-a=train]'],
+      ['Markera en arbetare. Tryck H och klicka på grön mark. Vänta tills huset är klart.', p.built[BK.house] > 0, -1, '[data-a=build][data-n="1"]'],
     ];
-    while (this.tutIdx < steps.length && steps[this.tutIdx][1]()) this.tutIdx++;
-    if (this.tutIdx < steps.length && s.tick < 20 * 60 * 25) { el.style.display = 'block'; $('tip2txt').textContent = `Steg ${this.tutIdx + 1} av ${steps.length}: ${steps[this.tutIdx][0]}`; return; }
+    if (this.camp === 0) steps.push(
+      ['Markera en arbetare. Tryck L och bygg ett lager nära skogen.', p.built[BK.store] > 0, -1, '[data-a=build][data-n="2"]'],
+      ['Träna fler arbetare vid Hjärtat med T tills du har 24 invånare. Skicka arbetare till åkrarna om maten tar slut.', pop >= 24, BK.hearth, '[data-a=train]']);
+    else steps.push(
+      ['Tryck K med en arbetare vald. Bygg en ny kasern för att kunna träna fler samtidigt.', p.built[BK.barracks] > 0, -1, '[data-a=build][data-n="4"]'],
+      ['Markera kasernen och träna en soldat. Vänta tills den är klar.', p.trained[1] > 0, BK.barracks, '[data-a=train]'],
+      ['Välj Alla soldater. Tryck C och klicka en bit från byn för anfallsmarsch.', p.marched, undefined, '#allsol'],
+      ...(this.league ? [['Klicka på en neutral by och välj Försörj byn. Samla 60 mat först.', s.villages.list.some(v => v.owner === 0), -2, '[data-a=feed]'] as Step] : []),
+      ['Välj ett Skifte. Håll pekaren över Vått eller Torrt för att se prognosen på minikartan. Vänta tills Skiftet är klart.', s.skifte.level[0] > 0, undefined, '#skbtn'],
+      ['Välj din första forskningsinriktning. Varje nytt Skifte ger ytterligare ett val.', s.research.levels[0].some(n => n > 0), undefined, '#science']);
+    while (this.tutIdx < steps.length && steps[this.tutIdx][1]) this.tutIdx++;
+    document.querySelectorAll('.guide').forEach(n => n.classList.remove('guide'));
+    const show = $('showMe');
+    show.hidden = true;
+    if (this.tutIdx < steps.length && (this.camp === 0 || s.tick < 20 * 60 * 25)) {
+      const [text, , kind, selector] = steps[this.tutIdx];
+      el.style.display = 'block';
+      $('tip2txt').textContent = 'Steg ' + (this.tutIdx + 1) + ' av ' + steps.length + ' · ' + text;
+      if (selector) document.querySelector(selector)?.classList.add('guide');
+      show.hidden = kind === undefined;
+      show.onclick = () => {
+        if (kind === -1) {
+          const i = s.team.findIndex((team, id) => !team && !!s.combat.alive[id] && !s.type[id] && e.job[id] < 4);
+          if (i >= 0) { this.setSelection([i]); this.rc.moveTo(s.wx(i), s.wz(i)); }
+        } else if (kind === -2) {
+          const k = s.villages.list.findIndex(v => v.owner < 0);
+          if (k >= 0) { const v = s.villages.list[k]; this.setSelection([]); this.ecoV.selectVillage(k); this.rc.moveTo(v.x, v.z); }
+        } else {
+          const b = e.buildings.find(b => b.team === 0 && b.kind === kind && b.done && !b.dead);
+          if (b) { this.setSelection([]); this.ecoV.selectBld(b.id); this.rc.moveTo(b.x, b.z); }
+        }
+      };
+      return;
+    }
     let t = '';
-    if (s.tick < 20 * 90 && !this.sim.log.some(c => c.type === 'gather' && !c.ai && c.tick > 5)) t = 'Markera arbetare (vänsterklick eller dra en ruta) och högerklicka på en bärbuske, ett träd eller en åker för att samla.';
+    if (s.tick < 20 * 90 && !p.gathered) t = 'Markera arbetare (vänsterklick eller dra en ruta) och högerklicka på en bärbuske, ett träd eller en åker för att samla.';
     else if (idle > 0 && s.tick > 20 * 20) t = `${idle} arbetare står stilla. Tryck på Lediga arbetare uppe i mitten, eller punkt, och ge dem något att göra.`;
-    else if (!s.log.some(c => c.type === 'train' && !c.ai)) t = 'Klicka på Hjärtat och träna fler arbetare, eller tryck T när Hjärtat är markerat.';
+    else if (!p.trained[0]) t = 'Klicka på Hjärtat och träna fler arbetare, eller tryck T när Hjärtat är markerat.';
     else if (pop + 3 >= cap) t = 'Folkgränsen närmar sig. Markera arbetare och bygg ett Hus med H.';
     else if (!e.buildings.some(b => b.team === 0 && b.id >= 11 && b.kind === 2) && s.tick > 20 * 150) t = 'Bygg ett Lager (L) nära skogen eller åkrarna så att arbetarna går kortare.';
     else if (soldiers < 8 && s.tick > 20 * 120) t = 'Träna soldater i Kasernen. Hållare är starka mot Löpare, Kastare mot Hållare, Löpare mot Kastare.';
     else if (soldiers >= 10) t = 'Markera soldater och tryck C, sedan klicka, för anfallsmarsch. Datorns bas ligger långt bort. Förstör dess Hjärta och Kasern för att vinna.';
     if (!t || hearth.dead) { el.style.display = 'none'; return; } el.style.display = 'block'; $('tip2txt').textContent = t;
   }
+  speed = 1;
   persona = 0; paused = false; camp = -1;
   static campDone(): number { try { return parseInt(localStorage.getItem('skiftet.camp') ?? '0', 10); } catch { return 0; } }
   vv: VillageView; folks = [0, 0]; league = false;
@@ -149,7 +208,7 @@ export class SimView {
   }
   start(level: number, persona = 0, folk = 0, oppFolk = -1) {
     this.folks = [folk, oppFolk >= 0 ? oppFolk : (folk + 1 + ((window as any).__seed ?? 0)) % 4]; this.sim.folk = this.folks.slice(); this.applyColors();
-    try { localStorage.removeItem('skiftet.save'); } catch { /* */ }
+
     this.level = level; this.persona = persona; this.started = true; this.sim.ais.push(new Ai(this.sim, 1, makeCfg(level, persona)));
     $('menu').style.display = 'none'; this.ecoV.toast('Lycka till! Du är ' + FOLK[this.folks[0]].name + ', datorn är ' + makeCfg(level, persona).name + ' (' + FOLK[this.folks[1]].name + ')');
   }
@@ -165,10 +224,10 @@ export class SimView {
   }
   private goalT = 0;
   private checkOver() {
-    if (!this.over && this.sim.winner === 0 && this.camp >= 0) { try { localStorage.setItem('skiftet.camp', String(Math.max(SimView.campDone(), this.camp + 1))); } catch { /* */ } }
+    if (!this.over && this.sim.winner === 0 && this.camp >= 0 && MISSIONS[this.camp].goal !== 'harbor') { try { localStorage.setItem('skiftet.camp', String(Math.max(SimView.campDone(), this.camp + 1))); } catch { /* */ } }
     if (this.over || this.sim.winner < 0) return; this.over = true; if (this.sim.winner === 0) sfx.win(); else sfx.lose(); const w = this.sim.winner === 0; const cap = this.sim.reason === 'kapitulation'; const m = Math.floor(this.sim.endTick / 1200), sc = Math.floor((this.sim.endTick % 1200) / 20);
     $('overtitle').textContent = w ? 'Seger' : 'Nederlag'; $('overtitle').className = w ? 'win' : 'lose';
-    const rs = this.sim.reason; const lead = rs === 'förbund' ? (w ? 'Byarna skrev under förbundet' : 'Datorn samlade byarna i ett förbund') : rs === 'överlevde' ? 'Du höll ut och Skiftet gick över' : rs === 'hövding' ? 'Hövdingen föll och riket föll med honom' : rs === 'handledning' ? 'Byn klarar vintern' : w ? (cap ? 'Datorn gav upp: Hjärtat föll och armén var slut' : 'Datorns bas föll') : (cap ? 'Du gav upp' : 'Din bas föll');
+    const rs = this.sim.reason; const lead = rs === 'sjöhandel' ? 'Du höll löftet till Fyrön och tryggade leden' : rs === 'löftesbrott' ? 'Löftet till Fyrön bröts' : rs === 'hamnbas' ? 'Du förlorade Hjärtat' : rs === 'förbund' ? (w ? 'Byarna skrev under förbundet' : 'Datorn samlade byarna i ett förbund') : rs === 'överlevde' ? 'Du höll ut och Skiftet gick över' : rs === 'hövding' ? 'Hövdingen föll och riket föll med honom' : rs === 'handledning' ? 'Byn klarar vintern' : w ? (cap ? 'Datorn gav upp: Hjärtat föll och armén var slut' : 'Datorns bas föll') : (cap ? 'Du gav upp' : 'Din bas föll');
     $('overtxt').textContent = `${lead} efter ${m} min ${sc} s. Du besegrade ${this.sim.combat.kills[0]} fiender och förlorade ${this.sim.combat.kills[1]}.`;
     const nx = $('nextm'); nx.style.display = w && this.camp >= 0 && this.camp + 1 < MISSIONS.length ? 'inline-block' : 'none';
     $('over').style.display = 'flex';
@@ -176,13 +235,19 @@ export class SimView {
 
   // --- uppdatering
   update(dt: number, camDist: number) {
-    this.syncAgents(); if (!this.started || this.paused) dt = 0;
-    if (this.replay) { this.stepReplay(); dt = 0; this.acc = 0; }
-    else if (this.started) { this.saveT += dt; this.tipsT += dt; if (this.saveT > 20) { this.saveT = 0; if (this.sim.winner < 0) this.save(); } if (this.tipsT > 1) { this.tipsT = 0; this.tips(); } }
-    this.acc += Math.min(dt, 0.25);
+    this.syncAgents(); if (!this.started || this.paused || this.over) dt = 0;
+    if (this.started && !this.over) {
+      this.saveT += dt; this.tipsT += dt;
+      if (this.saveT >= 30) {
+        this.saveT = 0;
+        if (!this.save(true)) this.ecoV.toast('Kunde inte autospara. Kontrollera ledigt utrymme.');
+      }
+      if (this.tipsT > 1) { this.tipsT = 0; this.tips(); }
+    }
+    this.acc += Math.min(dt, 0.25) * this.speed;
     let n = 0; const step = 1 / TICK_HZ;
-    while (this.acc >= step && n < 6) { this.sim.step(); this.acc -= step; n++; }
-    if (n === 6) this.acc = 0;
+    while (this.acc >= step && n < 20 && this.sim.winner < 0) { this.sim.step(); this.acc -= step; n++; }
+    if (n === 20) this.acc = 0;
     const al = this.acc / step; const s = this.sim;
     this.crowd.lod = THREE.MathUtils.clamp(camDist / 42, 1, 1.7);
     const ev = this.sim.eco.events;
@@ -190,14 +255,18 @@ export class SimView {
       if (e.kind === 'shot') { const p = e.unit !== undefined ? this.posOf(e.unit) : null; if (p && p.distanceTo(this.rc.target) < 45) { if (e.text === 'r') sfx.shot(); else sfx.hit(); } }
       if (e.kind === 'destroyed') sfx.collapse();
       if (e.kind === 'shot' && e.text === 'r') { const f = this.posOf(e.unit!), t = e.node !== undefined ? this.posOf(e.node) : this.bldPos(e.bld!); if (f && t) this.cv.shot(f.setY(f.y + 1.1), t.setY(t.y + 0.9)); }
-      if (e.kind === 'died') { if (this.visible(e.unit!)) sfx.die(); const a = this.agents[e.unit!]; if (a) a.dying = true; this.selected.delete(e.unit!); this.selDirty = true; }
+      if (e.kind === 'died') { if (this.visible(e.unit!)) sfx.die(); const a = this.agents[e.unit!]; if (a) a.dying = true; this.selected.delete(e.unit!); this.groups = this.groups.map(ids => ids.filter(id => id !== e.unit)); this.selDirty = true; }
     }
     for (let i = 0; i < s.count; i++) {
       const a = this.agents[i]; if (!a) continue;
       const alive = s.combat.alive[i] === 1;
+      if (!alive && (a.vis ?? 1) < 0.02) {
+        this.crowd.release(a); this.agents[i] = null; continue;
+      }
       const x = (s.px[i] + (s.x[i] - s.px[i]) * al) / FX, z = (s.pz[i] + (s.z[i] - s.pz[i]) * al) / FX;
       const seen = s.team[i] === 0 || s.fog.at(0, x, z) === 2;
       const target = alive && seen ? 1 : 0; a.vis = a.vis ?? 1; a.vis += (target - a.vis) * Math.min(1, dt * (alive ? 10 : 2.5)); a.sink = alive ? 0 : (1 - a.vis) * 0.5;
+      if(alive && s.harbor.bridge(x,z)) a.sink=heightAt(x,z)-Math.max(3, s.skifte.sea+.45);
       const dx = s.x[i] - s.px[i], dz = s.z[i] - s.pz[i];
       const mv = dx * dx + dz * dz > 4;
       const fighting = alive && !mv && (s.combat.tgt[i] >= 0 || s.combat.tgtB[i] >= 0);
@@ -244,7 +313,7 @@ export class SimView {
   }
   setSelection(ids: number[], add = false) {
     if (!add) this.selected.clear(); if (ids.length || !add) this.ecoV.selBld = -1; this.ecoV.selVillage = -1;
-    for (const i of ids) if (this.sim.team[i] === 0) this.selected.add(i);
+    for (const i of ids) if (this.sim.team[i] === 0 && this.sim.combat.alive[i]) this.selected.add(i);
     this.selDirty = true;
   }
   private boxSelect(x0: number, y0: number, x1: number, y1: number, add: boolean) {
@@ -253,23 +322,23 @@ export class SimView {
     // fångar rutan både arbetare och soldater väljs bara soldaterna (Alt behåller alla)
     const sol = ids.filter(i => this.sim.type[i] !== 0); this.setSelection(sol.length && !this.altKeep ? sol : ids, add);
   }
-  command(px: number, py: number) {
+  command(px: number, py: number, append = false) {
     if (!this.selected.size && this.ecoV.selBld < 0) return;
     const g = this.rc.groundAt(new THREE.Vector2((px / innerWidth) * 2 - 1, -(py / innerHeight) * 2 + 1)); if (!g) return;
     const soldiers = [...this.selected].filter(i => this.sim.type[i] !== 0 && this.sim.combat.alive[i]);
     if (soldiers.length) {
       const id = this.pick(px, py);
-      if (id >= 0 && this.sim.team[id] !== 0) { this.sim.command({ type: 'attack', ids: soldiers, target: id }); this.flash(this.sim.wx(id), this.sim.wz(id)); return; }
+      if (id >= 0 && this.sim.team[id] !== 0) { this.sim.command({ type: 'attack', append, ids: soldiers, target: id }); this.flash(this.sim.wx(id), this.sim.wz(id)); return; }
       const bi = this.ecoV.buildingAt(px, py); const bb = bi >= 0 ? this.sim.eco.buildings[bi] : null;
-      if (bb && bb.team !== 0 && !bb.dead && this.sim.fog.at(0, bb.x, bb.z) > 0) { this.sim.command({ type: 'attack', ids: soldiers, tbld: bi }); this.flash(bb.x, bb.z); return; }
+      if (bb && bb.team !== 0 && !bb.dead && this.sim.fog.at(0, bb.x, bb.z) > 0) { this.sim.command({ type: 'attack', append, ids: soldiers, tbld: bi }); this.flash(bb.x, bb.z); return; }
     }
-    if (this.ecoV.context(px, py, g.x, g.z)) return;
-    this.moveTo(g.x, g.z);
+    if (this.ecoV.context(px, py, g.x, g.z, append)) return;
+    this.moveTo(g.x, g.z, append);
   }
   flash(x: number, z: number) { this.marker.position.set(x, heightAt(x, z) + 0.1, z); this.markerT = 0; this.marker.visible = true; }
-  moveTo(x: number, z: number) {
+  moveTo(x: number, z: number, append = false) {
     if (!this.selected.size) return;
-    this.sim.command({ type: 'move', ids: [...this.selected].sort((a, b) => a - b), x, z });
+    this.sim.command({ type: 'move', append, formation: this.formation, ids: [...this.selected].sort((a, b) => a - b), x, z });
     this.marker.position.set(x, heightAt(x, z) + 0.1, z); this.markerT = 0; this.marker.visible = true;
   }
   altKeep = false;
@@ -278,7 +347,7 @@ export class SimView {
   private bind() {
     const c = this.canvas;
     c.addEventListener('mousedown', e => {
-      if (e.button === 0 && this.amoveMode) { const g = this.rc.groundAt(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1)); this.amoveMode = false; this.canvas.style.cursor = ''; const sol = [...this.selected].filter(i => this.sim.type[i] !== 0); if (g && sol.length) { this.sim.command({ type: 'move', ids: sol, x: g.x, z: g.z, amove: true }); this.flash(g.x, g.z); } return; }
+      if (e.button === 0 && this.amoveMode) { const g = this.rc.groundAt(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1)); this.amoveMode = false; this.canvas.style.cursor = ''; const sol = [...this.selected].filter(i => this.sim.type[i] !== 0); if (g && sol.length) { this.sim.command({ type: 'move', append: e.shiftKey, formation: this.formation, ids: sol, x: g.x, z: g.z, amove: true }); this.flash(g.x, g.z); } return; }
       if (e.button === 0) { if (this.ecoV.tryPlace()) return; this.down = { x: e.clientX, y: e.clientY, shift: e.shiftKey }; this.boxing = false; }
       else if (e.button === 2) { this.rdown = { x: e.clientX, y: e.clientY }; }
     });
@@ -292,13 +361,13 @@ export class SimView {
       }
     });
     addEventListener('mouseup', e => {
-      if (e.button === 2 && this.rdown) { const r = this.rdown; this.rdown = null; if (!this.rc.wasDrag && Math.hypot(e.clientX - r.x, e.clientY - r.y) <= 7) this.command(e.clientX, e.clientY); return; }
+      if (e.button === 2 && this.rdown) { const r = this.rdown; this.rdown = null; if (!this.rc.wasDrag && Math.hypot(e.clientX - r.x, e.clientY - r.y) <= 7) this.command(e.clientX, e.clientY, e.shiftKey); return; }
       if (e.button === 0 && this.down) {
         const d = this.down; this.down = null; this.box.style.display = 'none';
         this.altKeep = e.altKey; if (this.boxing) this.boxSelect(d.x, d.y, e.clientX, e.clientY, d.shift);
         else {
           const id = this.pick(e.clientX, e.clientY); const now = performance.now();
-          if (id >= 0 && this.sim.team[id] === 0 && now - this.lastTap.t < 380 && this.lastTap.id >= 0 && this.sim.type[this.lastTap.id] === this.sim.type[id]) {
+          if (id >= 0 && this.sim.team[id] === 0 && this.sim.team[this.lastTap.id] === 0 && now - this.lastTap.t < 380 && this.lastTap.id >= 0 && this.sim.type[this.lastTap.id] === this.sim.type[id]) {
             const ids: number[] = []; const o = { x: 0, y: 0 };
             for (let i = 0; i < this.sim.count; i++) if (this.sim.team[i] === 0 && this.visible(i) && this.sim.type[i] === this.sim.type[id] && this.screenOf(i, o) && o.x > 0 && o.y > 0 && o.x < innerWidth && o.y < innerHeight) ids.push(i);
             this.setSelection(ids, d.shift);
@@ -310,27 +379,25 @@ export class SimView {
       }
     });
     addEventListener('keydown', e => {
-      if ((e.target as HTMLElement).tagName === 'INPUT') return;
+      if (!this.started || this.paused || this.over || (e.target as HTMLElement).tagName === 'INPUT') return;
       const m = /^Digit([1-9])$/.exec(e.code);
       if (m) {
         const n = +m[1];
         if (e.ctrlKey || e.metaKey) { this.groups[n] = [...this.selected]; e.preventDefault(); }
         else if (this.groups[n]?.length) {
-          const now = performance.now(); const ids = this.groups[n].filter(i => i < this.sim.count);
+          const now = performance.now(); const ids = this.groups[n].filter(i => this.sim.combat.alive[i]);
           this.setSelection(ids, e.shiftKey);
           if (this.lastGroupKey === this.groupKey(n) && now - this.lastGroupT < 450) { const o = this.centre(ids); if (o) this.rc.moveTo(o.x, o.z); }
           this.lastGroupKey = this.groupKey(n); this.lastGroupT = now;
         }
       }
-      if (e.code === 'KeyC' && [...this.selected].some(i => this.sim.type[i] !== 0)) { this.amoveMode = true; this.canvas.style.cursor = 'crosshair'; this.ecoV.toast('Anfallsmarsch: klicka var de ska gå'); }
-      if (e.code === 'Escape') { this.amoveMode = false; this.canvas.style.cursor = ''; }
-      if (e.code === 'KeyP') { this.paused = !this.paused; (window as any).__setPause?.(this.paused); }
+      if (e.code === 'KeyC' && [...this.selected].some(i => this.sim.type[i] !== 0)) { this.ecoV.cancelPlace(); this.amoveMode = true; this.canvas.style.cursor = 'crosshair'; this.ecoV.toast('Anfallsmarsch: klicka var de ska gå'); }
       if (e.code === 'KeyX' && this.selected.size) this.sim.command({ type: 'stop', ids: [...this.selected].sort((a, b) => a - b) });
       if (e.code === 'KeyA' && e.ctrlKey) { e.preventDefault(); this.boxSelect(0, 0, innerWidth, innerHeight, false); }
     });
     // minikarta
     const mm = (e: MouseEvent) => { const r = this.mini.getBoundingClientRect(); const u = (e.clientX - r.left) / r.width, v = (e.clientY - r.top) / r.height; return { x: (u - 0.5) * 2 * PLAY * 1.15, z: (v - 0.5) * 2 * PLAY * 1.15 }; };
-    this.mini.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); const p = mm(e); if (e.button === 2) this.moveTo(p.x, p.z); else { this.miniDrag = true; this.rc.moveTo(p.x, p.z); } });
+    this.mini.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); const p = mm(e); if (e.button === 2) this.moveTo(p.x, p.z, e.shiftKey); else { this.miniDrag = true; this.rc.moveTo(p.x, p.z); } });
     addEventListener('mousemove', e => { if (this.miniDrag) { const p = mm(e); this.rc.moveTo(p.x, p.z); } });
     addEventListener('mouseup', () => { this.miniDrag = false; });
     this.mini.addEventListener('contextmenu', e => e.preventDefault());
@@ -338,15 +405,23 @@ export class SimView {
   centre(ids: number[]) { if (!ids.length) return null; let x = 0, z = 0; for (const i of ids) { x += this.sim.wx(i); z += this.sim.wz(i); } return { x: x / ids.length, z: z / ids.length }; }
 
   // --- panel
-  selSig() { const cnt = [0, 0, 0, 0, 0]; for (const i of this.selected) cnt[this.sim.type[i]]++; return cnt; }
+  selSig() { const cnt = NAMES.map(() => 0); for (const i of this.selected) cnt[this.sim.type[i]]++; return cnt; }
   renderUnitPanel(el: HTMLElement, extra: string) {
     const cnt = this.selSig();
-    if (!this.selected.size) { el.innerHTML = '<div class="empty">Dra en ruta eller klicka på dina enheter eller byggnader. Högerklick flyttar, samlar eller hjälper till att bygga. En ruta över både arbetare och soldater väljer bara soldaterna (håll Alt för alla).<br><small>Tangenter: X stopp · C anfallsmarsch · H hus · L lager · G åker · K kasern · T träna · , lediga soldater · . lediga arbetare · - alla soldater · Ctrl+1..9 grupper · håll höger och dra för att flytta kartan · WASD · Q/E vrid</small></div>'; return; }
+    if (!this.selected.size) { el.innerHTML = '<div class="empty">Dra en ruta eller klicka på dina enheter eller byggnader. Högerklick flyttar, samlar eller hjälper till att bygga. Shift + högerklick köar nästa order. En ruta över både arbetare och soldater väljer bara soldaterna (håll Alt för alla).<br><small>Tangenter: X stopp · C anfallsmarsch · H hus · L lager · G åker · K kasern · T träna · , lediga soldater · . lediga arbetare · - alla soldater · Ctrl+1..9 grupper · håll höger och dra för att flytta kartan · WASD · Q/E vrid</small></div>'; return; }
     let h = `<div class="tot">${this.selected.size} markerade</div><div class="chips">`;
-    for (let t = 0; t < 9; t++) if (cnt[t]) h += `<span class="chip t${t}">${cnt[t]} ${NAMES[t]}</span>`;
+    for (let t = 0; t < NAMES.length; t++) if (cnt[t]) h += `<span class="chip t${t}">${cnt[t]} ${NAMES[t]}</span>`;
     const hasSol = [...this.selected].some(i => this.sim.type[i] !== 0);
     h += '</div><div class="btns cmd"><button data-k="KeyX">Stopp <small>X</small></button>' + (hasSol ? '<button data-k="KeyC">Anfallsmarsch <small>C</small></button>' : '') + '</div>' + extra; el.innerHTML = h;
-    el.querySelectorAll('.cmd button').forEach(b => (b as HTMLElement).onclick = () => dispatchEvent(new KeyboardEvent('keydown', { code: (b as HTMLElement).dataset.k })));
+    if (hasSol) {
+      const form = document.createElement('button');
+      const labels = ['Kompakt', 'Linje', 'Utspridd'];
+      form.textContent = labels[this.formation];
+      form.title = 'Växla formation för nästa marsch';
+      form.onclick = () => { this.formation = (this.formation + 1) % labels.length; form.textContent = labels[this.formation]; };
+      el.querySelector('.cmd')!.append(form);
+    }
+    el.querySelectorAll('.cmd button[data-k]').forEach(b => (b as HTMLElement).onclick = () => dispatchEvent(new KeyboardEvent('keydown', { code: (b as HTMLElement).dataset.k })));
   }
 
   // --- minikarta
@@ -383,20 +458,85 @@ export class SimView {
     const k = S / (2 * R); g.imageSmoothingEnabled = false; g.drawImage(this.shiftCv!, (gr.ox + R) * k, (gr.oz + R) * k, n * k, n * k);
     if (this.shiftPulse > 0 && sk.changed.length) { let cx = 0, cz = 0; for (const p of sk.changed) { cx += p.x; cz += p.z; } cx /= sk.changed.length; cz /= sk.changed.length; const t = this.shiftPulse; g.strokeStyle = `rgba(255,230,140,${Math.min(1, t / 3)})`; g.lineWidth = 2; g.beginPath(); g.arc((cx / R / 2 + 0.5) * S, (cz / R / 2 + 0.5) * S, 8 + (10 - t) * 3, 0, 6.3); g.stroke(); this.shiftPulse = Math.max(0, t - 1 / 60); }
   }
-  /** Skiftet slår igenom: kameran flyger dit kartan ändrades och skärmen skiftar färg en stund. */
+  /** Markera händelsen utan att flytta spelarens kamera. */
   shiftShow(variant: number) {
-    const sk = this.sim.skifte; this.shiftPulse = 10;
-    const fl = $('skflash'); fl.style.background = variant ? 'radial-gradient(#ffd27a55,#d98a2a22)' : 'radial-gradient(#6ab8ff55,#1f5fb022)'; fl.style.opacity = '1'; setTimeout(() => { fl.style.opacity = '0'; }, 2600);
-    if (sk.changed.length) { let best = sk.changed[0], bd = 1e9; const hx = this.sim.eco.buildings[0].x, hz = this.sim.eco.buildings[0].z; for (const p of sk.changed) { const d = Math.hypot(p.x - hx, p.z - hz); if (d < bd) { bd = d; best = p; } } this.rc.moveTo(best.x, best.z); this.rc.dist = Math.max(this.rc.dist, 60); (this.rc as any).tDist = Math.max((this.rc as any).tDist, 60); }
+    this.shiftPulse = 10;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const fl = $('skflash');
+    fl.style.background = variant ? 'radial-gradient(#ffd27a55,#d98a2a22)' : 'radial-gradient(#6ab8ff55,#1f5fb022)';
+    fl.style.opacity = '1';
+    setTimeout(() => { fl.style.opacity = '0'; }, 2600);
+  }
+  private projected?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private projectForecast(delta: Int8Array, variant: number) {
+    const { grid: g, skifte } = this.sim;
+    if (!this.projected) {
+      this.projected = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
+        transparent: true, opacity: .48, depthWrite: false, side: THREE.DoubleSide
+      }));
+      this.scene.add(this.projected);
+    }
+    const verts: number[] = [];
+    delta.forEach((v, k) => {
+      if (!v) return;
+      const x = g.ox + k % g.n, z = g.oz + Math.floor(k / g.n);
+      for (const [dx,dz] of [[0,0],[0,1],[1,1],[1,1],[1,0],[0,0]]) {
+        verts.push(x+dx, Math.max(heightAt(x+dx,z+dz), skifte.sea) + .18, z+dz);
+      }
+    });
+    this.projected.geometry.dispose();
+    this.projected.geometry = new THREE.BufferGeometry();
+    this.projected.geometry.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
+    this.projected.material.color.setHex(variant ? 0xffc457 : 0x30ddff);
+  }
+  private forecastKey = '';
+  private forecastCanvas = document.createElement('canvas');
+  private drawForecast(ctx: CanvasRenderingContext2D, size: number, radius: number) {
+    const s = this.sim, sk = s.skifte;
+    const variant = sk.revealed(0) ? sk.pending!.variant : $('skpop').style.display === 'flex' ? this.preview : -1;
+    const scale = size / (radius * 2), u = (v: number) => (v + radius) * scale;
+    const site = s.eco.startSites[1];
+    if (site && !s.fog.at(0, site.x, site.z)) {
+      ctx.strokeStyle = '#ff9274'; ctx.lineWidth = 2; ctx.strokeRect(u(site.x) - 4, u(site.z) - 4, 8, 8);
+    }
+    if (this.projected) this.projected.visible = variant === 0 || variant === 1;
+    if (variant !== 0 && variant !== 1) return;
+    const key = sk.stage + '/' + sk.sea + '/' + variant, g = s.grid;
+    if (key !== this.forecastKey) {
+      this.forecastKey = key;
+      const canvas = this.forecastCanvas;
+      canvas.width = canvas.height = g.n;
+      const c = canvas.getContext('2d')!;
+      c.fillStyle = variant === 0 ? '#3ccfffcc' : '#f7d06bd9';
+      const delta = sk.forecast(variant);
+      this.projectForecast(delta, variant);
+      delta.forEach((value, k) => { if (value) c.fillRect(k % g.n, Math.floor(k / g.n), 1, 1); });
+    }
+    ctx.drawImage(this.forecastCanvas, u(g.ox), u(g.oz), g.n * scale, g.n * scale);
+    ctx.strokeStyle = '#ff563f'; ctx.lineWidth = 2;
+    for (const b of s.eco.buildings) if (!b.dead && !b.team && sk.threatened(variant, b.x, b.z)) {
+      ctx.beginPath(); ctx.arc(u(b.x), u(b.z), 5, 0, 2 * Math.PI); ctx.stroke();
+    }
   }
   private drawMini() {
     const g = this.mini.getContext('2d')!; const S = this.mini.width; const R = PLAY * 1.15; g.clearRect(0, 0, S, S); g.drawImage(this.miniBase, 0, 0, S, S);
     const u = (v: number) => (v / R / 2 + 0.5) * S; const s = this.sim;
     for (let i = 0; i < s.count; i++) { if (!this.visible(i)) continue; g.fillStyle = s.team[i] ? '#e0452d' : '#3fa6e0'; const big = s.type[i] === 4 ? 3.4 : 2.6; g.fillRect(u(s.wx(i)) - big / 2, u(s.wz(i)) - big / 2, big, big); if (this.selected.has(i)) { g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(u(s.wx(i)) - 2.4, u(s.wz(i)) - 2.4, 4.8, 4.8); } }
-    for (const b of this.sim.eco.buildings) { if (b.kind === BK.field && b.id < 11) continue; g.fillStyle = b.team ? '#a0301f' : b.kind === BK.field ? '#c9ad4c' : '#3a2a1a'; if (!b.done) g.globalAlpha = 0.5; g.fillRect(u(b.x - b.hw * 0.7), u(b.z - b.hd * 0.7), Math.max(2, u(b.x + b.hw * 0.7) - u(b.x - b.hw * 0.7)), Math.max(2, u(b.z + b.hd * 0.7) - u(b.z + -b.hd * 0.7))); g.globalAlpha = 1; }
+    for (const b of this.sim.eco.buildings) { if (b.dead || (b.team && !s.fog.at(0, b.x, b.z)) || (b.kind === BK.field && b.id < 11)) continue; g.fillStyle = b.team ? '#a0301f' : b.kind === BK.field ? '#c9ad4c' : '#3a2a1a'; if (!b.done) g.globalAlpha = 0.5; g.fillRect(u(b.x - b.hw * 0.7), u(b.z - b.hd * 0.7), Math.max(2, u(b.x + b.hw * 0.7) - u(b.x - b.hw * 0.7)), Math.max(2, u(b.z + b.hd * 0.7) - u(b.z + -b.hd * 0.7))); g.globalAlpha = 1; }
     for (const vi of this.sim.villages.on ? this.sim.villages.list : []) { g.beginPath(); g.arc(u(vi.x), u(vi.z), 4, 0, 6.3); g.fillStyle = vi.owner < 0 ? '#999' : '#' + FOLK[this.folks[vi.owner]].color.toString(16).padStart(6, '0'); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1; g.stroke(); }
     this.drawMiniShift(g, S, R);
     this.drawMiniFog(g, S, R);
+    this.drawForecast(g, S, R);
+    for(const [team,p] of s.harbor.ports.entries()){
+      const x=u(p.x),z=u(p.z);
+      g.save();
+      g.strokeStyle=team?'#ff8b79':'#83f0d7';g.lineWidth=1.6;
+      g.beginPath();g.moveTo(x-4,z-3);g.lineTo(x,z+3);g.lineTo(x+4,z-3);g.stroke();
+      g.beginPath();g.moveTo(x,z-5);g.lineTo(x,z+3);g.stroke();
+      if(!team&&p.blocked){g.strokeStyle='#ff4f32';g.beginPath();g.arc(x,z,7,0,Math.PI*2);g.stroke();}
+      if(!team&&p.done[0]){g.beginPath();g.setLineDash([2,2]);g.moveTo(x,z);g.lineTo(u(p.x-13),z);g.stroke();}
+      g.restore();
+    }
     // kamerans synfält
     g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); const pts: [number, number][] = [[-1, 1], [1, 1], [1, -1], [-1, -1]];
     pts.forEach(([mx, my], k) => { const p = this.rc.groundAt(new THREE.Vector2(mx, my)); if (!p) return; const px = u(p.x), pz = u(p.z); if (k === 0) g.moveTo(px, pz); else g.lineTo(px, pz); });

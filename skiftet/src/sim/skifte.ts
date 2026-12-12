@@ -1,10 +1,11 @@
+import { MISSIONS } from './missions';
 import type { Sim } from './sim';
 import { FX } from './sim';
-import { buildWorldGrid, isWaterAt } from './grid';
+import { isWaterAt } from './grid';
 import { heightAt } from '../world';
-import { BK, NT_MAT, NT_ORE, NT_FIELD, RNode } from './eco';
+import { BK, NT_MAT, NT_ORE, NT_FIELD, type RNode } from './eco';
 
-/** Skiftena: två gånger ändras kartan för alla. Förvarning 60 s, sedan Vått eller Torrt. Den andre får Eftersken (halv kostnad i 90 s). */
+/** Skiftena: upp till fyra gånger ändras kartan för alla. Förvarning 60 s, sedan Vått eller Torrt. Den andre får Eftersken (halv kostnad i 90 s). */
 export const SHIFT_COST: number[][] = [[350, 250, 0], [600, 0, 400], [900, 500, 500], [1200, 800, 700]];
 export const MAXL = 4; export const ROMAN = ['I', 'II', 'III', 'IV'];
 export const WARN_TICKS = 20 * 60, FOLLOW_TICKS = 20 * 50, EFTERSKEN = 20 * 90;
@@ -17,15 +18,47 @@ export class Skifte {
   pending: { team: number; variant: number; at: number; all?: boolean } | null = null; follow: number[] = [-1, -1];
   private initWater: Uint8Array | null = null; private base: Uint8Array | null = null; private water: Uint8Array | null = null;
   constructor(private sim: Sim) {}
+  restoreWater() {
+    if (!this.initWater) return;
+    this.base = this.sim.grid.terrain ?? this.sim.grid.blocked.slice();
+    this.water = this.sim.grid.water ?? this.initWater.slice();
+  }
   private init() {
-    if (this.base) return; const g = this.sim.grid, n = g.n; this.base = buildWorldGrid(false).blocked; this.water = new Uint8Array(n * n);
+    if (this.base) return; const g = this.sim.grid, n = g.n; this.base = g.terrain ?? g.blocked.slice(); this.water = new Uint8Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) this.water[j * n + i] = isWaterAt(g.ox + i + 0.5, g.oz + j + 0.5, 0) ? 1 : 0;
     this.initWater = this.water.slice();
+    if(g.water)this.water=g.water;
   }
   cost(team: number): number[] | null {
-    const c = this.cost0(team); if (c && this.sim.folk[team] === 3) return c.map(v => Math.floor(v * 3 / 5)); return c;
+    const c = this.cost0(team);
+    const pct = (this.sim.folk[team] === 3 ? 60 : 100) * (10 - this.sim.research.levels[team][2]);
+    return c && c.map(v => Math.floor(v * pct / 1000));
+  }
+  revealed(team: number) {
+    const p = this.pending;
+    return !!p && (p.team === team || this.sim.folk[team] === 1 || p.at - this.sim.tick <= 600);
+  }
+  private nextSea(variant: number) {
+    return Math.max(-2.6, Math.min(3.2, this.sea + SEA_DELTA[variant]));
+  }
+  threatened(variant: number, x: number, z: number) {
+    if (variant !== 0) return false;
+    const cx = Math.floor(x) + 0.5, cz = Math.floor(z) + 0.5;
+    if(this.sim.harbor.channel(cx,cz))return false;
+    return !isWaterAt(cx, cz, this.sea) && isWaterAt(cx, cz, this.nextSea(variant));
+  }
+  forecast(variant: number) {
+    const g = this.sim.grid, sea = this.nextSea(variant);
+    const delta = new Int8Array(g.n * g.n);
+    for (let k = 0; k < delta.length; k++) {
+      const x = g.ox + k % g.n + 0.5, z = g.oz + Math.floor(k / g.n) + 0.5;
+      if(this.sim.harbor.channel(x,z))continue;
+      delta[k] = Number(isWaterAt(x, z, sea)) - Number(isWaterAt(x, z, this.sea));
+    }
+    return delta;
   }
   private cost0(team: number): number[] | null {
+    if (this.sim.scn && MISSIONS[this.sim.scn.idx]?.goal === 'harbor') return null;
     const lv = this.level[team];
     if (lv >= MAXL) return null;
     if (lv === this.stage) { if (this.pending || this.stage >= MAXL) return null; return SHIFT_COST[this.stage]; }
@@ -50,22 +83,23 @@ export class Skifte {
   private apply(variant: number) {
     this.init(); const s = this.sim, g = s.grid, n = g.n, e = s.eco; const old = this.water!; const base = this.base!;
     if (variant === 2) { this.storm(); return; }
-    const newSea = Math.max(-2.6, Math.min(3.2, this.sea + SEA_DELTA[variant])); const nw = new Uint8Array(n * n);
+    const newSea = this.nextSea(variant); const nw = new Uint8Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) nw[j * n + i] = isWaterAt(g.ox + i + 0.5, g.oz + j + 0.5, newSea) ? 1 : 0;
-    const covered = (cx: number, cz: number) => { for (const b of e.buildings) { if (b.dead || b.kind === BK.field) continue; if (e.distToBld(b, cx, cz) < 0.6) return true; } return false; };
+    for(const p of s.harbor.ports) if(p.done[4]){
+      for(let dx=-13;dx<=9;dx++)for(let dz=-1;dz<=1;dz++)nw[(Math.floor(p.z)-g.oz+dz)*n+Math.floor(p.x)-g.ox+dx]=1;
+    }
     const flooded: number[] = [], dried: number[] = [];
     for (let k = 0; k < n * n; k++) {
-      if (old[k] === nw[k]) continue; const cx = g.ox + (k % n) + 0.5, cz = g.oz + ((k / n) | 0) + 0.5;
-      if (nw[k]) { g.blocked[k] = 1; flooded.push(k); } else if (!base[k] && !covered(cx, cz)) { g.blocked[k] = 0; dried.push(k); }
+      if (old[k] === nw[k]) continue;
+      if (nw[k]) { g.blocked[k] = 1; flooded.push(k); } else if (!base[k] && !e.occupied(k)) { g.blocked[k] = 0; dried.push(k); }
     }
     if (!this.diff) this.diff = new Int8Array(n * n);
     for (let k = 0; k < n * n; k++) this.diff[k] = nw[k] === this.initWater![k] ? 0 : nw[k] ? 1 : -1;
     this.changed = [...flooded, ...dried].map(k => ({ x: g.ox + (k % n) + 0.5, z: g.oz + ((k / n) | 0) + 0.5 }));
-    this.water = nw; this.sea = newSea; s.invalidateFlows();
+    g.water = nw; this.water = nw; this.sea = newSea; s.harbor.syncGrid();
     // byggnader i översvämmade rutor rasar
     for (const b of e.buildings) { if (b.dead) continue; const c = s.cellOf(b.x, b.z); if (c.i >= 0 && c.j >= 0 && c.i < n && c.j < n && nw[c.j * n + c.i] && old[c.j * n + c.i] === 0) e.destroy(b.id); }
-    // enheter som hamnat i vatten flyttas till närmaste torra ruta
-    for (let i = 0; i < s.count; i++) { if (!s.combat.alive[i]) continue; if (s.blockedFx(s.x[i], s.z[i])) { const c = s.cellOf(s.x[i] / FX, s.z[i] / FX); const cell = s.freeCell(c.i, c.j); s.x[i] = s.px[i] = (g.ox + (cell % n) + 0.5) * FX | 0; s.z[i] = s.pz[i] = (g.oz + ((cell / n) | 0) + 0.5) * FX | 0; s.ord[i] = 0; e.clear(i); } }
+    s.relocateBlocked();
     // fyndigheter
     e.nodes.forEach((nd, k) => {
       if (!nd.alive || nd.kind === 'field') return; const c = s.cellOf(nd.x, nd.z); const wet = c.i >= 0 && c.j >= 0 && nw[c.j * n + c.i] && !old[c.j * n + c.i];

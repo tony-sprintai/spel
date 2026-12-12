@@ -36,6 +36,11 @@ export class RtsCamera {
     }, { passive: false });
   }
   moveTo(x: number, z: number) { this.tT.set(x, 2.5, z); this.introOn = false; }
+  focus(x:number,z:number,yaw:number,dist:number) {
+    this.moveTo(x,z);
+    this.tYaw = this.yaw + Math.atan2(Math.sin(yaw-this.yaw),Math.cos(yaw-this.yaw));
+    this.tDist = dist;
+  }
   get dest() { return this.tT; }
   pan(rx: number, rz: number) {
     const s = Math.sin(this.tYaw), c = Math.cos(this.tYaw);

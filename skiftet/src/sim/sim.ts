@@ -1,4 +1,6 @@
-import { Grid } from './grid';
+import { Harbors } from './harbor';
+import { Research } from './research';
+import type { Grid } from './grid';
 import { Eco } from './eco';
 import { Combat } from './combat';
 import { Fog } from './fog';
@@ -15,7 +17,7 @@ export type UType = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;   // 0
 export const SPEED = [1.4, 1.7, 1.9, 2.8, 1.9, 1.3, 3.3, 2.5, 1.8, 1.5, 3.2, 2.2, 1.9];
 export const TYPE_NAMES = ['worker', 'holder', 'slinger', 'runner', 'chief'] as const;
 
-export interface Cmd { type: 'move' | 'stop' | 'gather' | 'build' | 'assist' | 'train' | 'cancel' | 'rally' | 'attack' | 'shift' | 'trade' | 'pack' | 'feed'; ids: number[]; x?: number; z?: number; node?: number; kind?: number; bld?: number; utype?: number; slot?: number; target?: number; tbld?: number; amove?: boolean; ai?: boolean; team?: number }
+export interface Cmd { type: 'move' | 'stop' | 'gather' | 'build' | 'assist' | 'train' | 'cancel' | 'rally' | 'attack' | 'shift' | 'trade' | 'pack' | 'feed' | 'research' | 'harbor'; ids: number[]; append?: boolean; formation?: number; x?: number; z?: number; node?: number; kind?: number; bld?: number; utype?: number; slot?: number; target?: number; tbld?: number; amove?: boolean; ai?: boolean; team?: number }
 export interface LoggedCmd extends Cmd { tick: number }
 
 interface Flow { dir: Uint8Array; cost: Int32Array; key: number }
@@ -23,8 +25,18 @@ const DX = [1, 1, 0, -1, -1, -1, 0, 1], DZ = [0, 1, 1, 1, 0, -1, -1, -1];
 const DC = [10, 14, 10, 14, 10, 14, 10, 14];
 const VX = [1, 0.70710678, 0, -0.70710678, -1, -0.70710678, 0, 0.70710678], VZ = [0, 0.70710678, 1, 0.70710678, 0, -0.70710678, -1, -0.70710678];
 
+export function expand<T extends Int32Array | Uint8Array | Uint16Array>(a: T, size: number, fill = 0): T {
+  const Ctor = a.constructor as new (length: number) => T;
+  const out = new Ctor(size);
+  if (fill) out.fill(fill);
+  out.set(a);
+  return out;
+}
+
 export class Sim {
-  tick = 0; count = 0; readonly cap: number;
+  research = new Research(this);
+  harbor = new Harbors(this);
+  tick = 0; count = 0; cap: number;
   x: Int32Array; z: Int32Array; px: Int32Array; pz: Int32Array; vx: Int32Array; vz: Int32Array;
   tx: Int32Array; tz: Int32Array; type: Uint8Array; team: Uint8Array; ord: Uint8Array; flowId: Int32Array; stall: Uint16Array; los: Uint8Array; lx: Int32Array; lz: Int32Array;
   log: LoggedCmd[] = []; private queue: Cmd[] = [];
@@ -34,16 +46,21 @@ export class Sim {
   stats = { flowBuilds: 0, flowMs: 0 };
   eco: Eco; combat: Combat; fog: Fog; skifte: Skifte; villages: Villages; ais: { step(): void; team: number }[] = []; winner = -1; endTick = 0;
   grid: Grid;
-  /** Folk per lag: 0 Havsfolket (jämnt), 1 Skogsfolket, 2 Bergsfolket, 3 Strandfolket. */
+  /** Folk per lag: 0 Palatsfolket, 1 Stäppvandrarna, 2 Hamnstäderna, 3 Havsvandrarna. */
   folk = [0, 0]; born: Int32Array; scn: { idx: number; shifts: { tick: number; variant: number; done: boolean }[]; baseHouses: number; baseStores: number } | null = null;
   constructor(gridIn: Grid, cap = 1200) {
-    const grid: Grid = { n: gridIn.n, ox: gridIn.ox, oz: gridIn.oz, blocked: gridIn.blocked.slice() }; this.grid = grid;   // simen äger sin egen kopia, byggnader ändrar den
+    const grid: Grid = { n: gridIn.n, ox: gridIn.ox, oz: gridIn.oz, blocked: gridIn.blocked.slice(), terrain: gridIn.terrain?.slice(), water: gridIn.water?.slice() }; this.grid = grid;   // simen äger sin egen kopia, byggnader ändrar den
     this.cap = cap; const n = grid.n; this.eco = new Eco(this); this.combat = new Combat(this); this.fog = new Fog(this); this.skifte = new Skifte(this); this.villages = new Villages(this);
     const mk = () => new Int32Array(cap);
     this.x = mk(); this.z = mk(); this.px = mk(); this.pz = mk(); this.vx = mk(); this.vz = mk(); this.tx = mk(); this.tz = mk(); this.flowId = mk(); this.lx = mk(); this.lz = mk();
     this.born = new Int32Array(cap); this.type = new Uint8Array(cap); this.team = new Uint8Array(cap); this.ord = new Uint8Array(cap); this.stall = new Uint16Array(cap); this.los = new Uint8Array(cap);
     this.hn = (n >> 1) + 1; this.head = new Int32Array(this.hn * this.hn); this.next = new Int32Array(cap);
     this.near = new Uint8Array(n * n);
+    this.refreshEdges();
+  }
+  private refreshEdges() {
+    const grid = this.grid, n = grid.n;
+    this.near.fill(0);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       if (grid.blocked[j * n + i]) continue;
       for (let d = 0; d < 8; d++) { const a = i + DX[d], b = j + DZ[d]; if (a < 0 || b < 0 || a >= n || b >= n || grid.blocked[b * n + a]) { this.near[j * n + i] = 1; break; } }
@@ -73,11 +90,25 @@ export class Sim {
     const put = (team: number, cx: number, cz: number) => army.forEach((t, k) => { const c = this.cellOf(cx - 4 + (k % 5) * 1.6, cz + Math.floor(k / 5) * 1.6); const cell = this.nearestFree(c.i, c.j); this.spawn(t, team, this.grid.ox + (cell % this.grid.n) + 0.5, this.grid.oz + ((cell / this.grid.n) | 0) + 0.5); });
     put(0, mine.x + Math.sin(-0.4) * 8.5, mine.z + Math.cos(-0.4) * 8.5);
     if (theirs) put(1, theirs.x, theirs.z + 9);
-    e.autoStart(0); e.autoStart(1);
+    e.autoStart(0); e.autoStart(1); this.harbor.setup();
   }
   setupVillage() { this.eco.setupWorld(cosA, sinA); }
+  // Stabila enhets-id:n även när en lång match passerar den första allokeringen.
+  private grow() {
+    const size = Math.max(32, this.cap * 2);
+    this.x = expand(this.x, size); this.z = expand(this.z, size);
+    this.px = expand(this.px, size); this.pz = expand(this.pz, size);
+    this.vx = expand(this.vx, size); this.vz = expand(this.vz, size);
+    this.tx = expand(this.tx, size); this.tz = expand(this.tz, size);
+    this.lx = expand(this.lx, size); this.lz = expand(this.lz, size);
+    this.born = expand(this.born, size); this.flowId = expand(this.flowId, size);
+    this.type = expand(this.type, size); this.team = expand(this.team, size);
+    this.stall = expand(this.stall, size); this.ord = expand(this.ord, size);
+    this.los = expand(this.los, size); this.next = expand(this.next, size);
+    this.combat.grow(size); this.eco.grow(size); this.cap = size;
+  }
   spawn(type: UType, team: number, wx: number, wz: number): number {
-    if (this.count >= this.cap) return -1;
+    if (this.count >= this.cap) this.grow();
     const id = this.count++;
     this.x[id] = this.px[id] = Math.round(wx * FX); this.z[id] = this.pz[id] = Math.round(wz * FX);
     this.type[id] = type; this.team[id] = team; this.born[id] = this.tick; this.combat.init(id, type); this.ord[id] = 0; this.flowId[id] = -1; this.vx[id] = this.vz[id] = 0;
@@ -129,7 +160,7 @@ export class Sim {
     const c = this.cellOf(this.tx[i] / FX, this.tz[i] / FX); const q = this.nearestFree((c.i >> 2) << 2, (c.j >> 2) << 2);
     return this.flows.get(q) ?? this.flowFor(q);
   }
-  invalidateFlows() { this.flows.clear(); this.flowOrder.length = 0; }
+  invalidateFlows() { this.refreshEdges(); this.flows.clear(); this.flowOrder.length = 0; }
   freeCell(i: number, j: number) { return this.nearestFree(i, j); }
   private activeFlow(cell: number) { for (let i = 0; i < this.count; i++) if (this.ord[i] && this.flowId[i] === cell) return true; return false; }
 
@@ -141,14 +172,49 @@ export class Sim {
     return true;
   }
 
+  private routes = new Map<number, Cmd[]>();
+  progress = { gathered: false, marched: false, trained: [0, 0], built: new Array<number>(9).fill(0) };
+  hasNext(i: number) { return this.routes.has(i); }
+  private busy(i: number) {
+    return this.ord[i] || this.eco.job[i] || this.combat.tgt[i] >= 0 || this.combat.tgtB[i] >= 0;
+  }
+  private dispatch(c: Cmd) {
+    if (!c.ids.length) { this.applyCmd(c); return; }
+    const ids = c.ids.filter(i => this.combat.alive[i]);
+    if (c.append) {
+      for (const i of ids) {
+        const queue = this.routes.get(i) ?? [];
+        queue.push({ ...c, ids: [i], append: false });
+        this.routes.set(i, queue);
+      }
+    } else {
+      for (const i of ids) this.routes.delete(i);
+      if (ids.length) this.applyCmd({ ...c, ids });
+    }
+  }
+  private advanceRoutes() {
+    for (const [i, queue] of this.routes) {
+      if (!this.combat.alive[i]) { this.routes.delete(i); continue; }
+      if (this.busy(i)) continue;
+      this.applyCmd(queue.shift()!);
+      if (!queue.length) this.routes.delete(i);
+    }
+  }
+  relocateBlocked() {
+    const s = this, e = s.eco, g = s.grid, n = g.n;
+    // enheter som hamnat i vatten flyttas till närmaste torra ruta
+    for (let i = 0; i < s.count; i++) { if (!s.combat.alive[i]) continue; if (s.blockedFx(s.x[i], s.z[i])) { const c = s.cellOf(s.x[i] / FX, s.z[i] / FX); const cell = s.freeCell(c.i, c.j); s.x[i] = s.px[i] = (g.ox + (cell % n) + 0.5) * FX | 0; s.z[i] = s.pz[i] = (g.oz + ((cell / n) | 0) + 0.5) * FX | 0; s.ord[i] = 0; e.clear(i); } }
+  }
   private applyCmd(c: Cmd) {
+    if (c.type === 'harbor') { this.harbor.act(c.team ?? 0, c.kind ?? -1); return; }
     const e = this.eco;
+    if (c.type === 'research') { this.research.choose(c.team ?? 0, c.kind!); return; }
     if (c.type === 'shift') { this.skifte.start(c.team ?? 0, c.kind ?? 0); return; }
     if (c.type === 'feed') { this.villages.feed(c.team ?? 0, c.kind ?? 0); return; }
     if (c.type === 'trade') { e.trade(c.team ?? 0, c.kind ?? 0); return; }
     if (c.type === 'pack') { e.pack(c.tbld ?? -1, c.team ?? 0); return; }
     if (c.type === 'attack') { this.combat.attack(c.ids, c.target ?? -1, c.tbld ?? -1); return; }
-    if (c.type === 'gather') { e.gather(c.ids, c.node!); return; }
+    if (c.type === 'gather') { e.gather(c.ids, c.node!, !c.ai); return; }
     if (c.type === 'build') { e.build(c.ids, c.kind!, c.x!, c.z!); return; }
     if (c.type === 'assist') { e.assist(c.ids, c.bld!); return; }
     if (c.type === 'train') { e.train(c.bld!, c.utype!); return; }
@@ -157,12 +223,13 @@ export class Sim {
     if (c.type === 'stop') { for (const id of c.ids) if (id < this.count) { this.ord[id] = 0; e.clear(id); this.combat.drop(id); this.combat.amove[id] = 0; } return; }
     if (c.type === 'move') {
       for (const id of c.ids) if (id >= 0 && id < this.count) { e.clear(id); this.combat.drop(id); this.combat.amove[id] = 0; }
-      this.orderMove(c.ids, c.x!, c.z!);
+      this.orderMove(c.ids, c.x!, c.z!, c.formation);
+      if (c.amove && !c.ai && c.ids.some(i => this.team[i] === 0 && this.type[i] !== 0 && this.ord[i])) this.progress.marched = true;
       if (c.amove) this.combat.amoveTo(c.ids, c.x!, c.z!);
     }
   }
   /** Flytta enheter (utan att röra jobb). */
-  orderMove(idsIn: number[], x: number, z: number) {
+  orderMove(idsIn: number[], x: number, z: number, formation = 0) {
     const c = { ids: idsIn, x, z };
     {
       const ids = c.ids.filter(i => i >= 0 && i < this.count).sort((a, b) => a - b);
@@ -174,9 +241,12 @@ export class Sim {
       // platser i en solrosspiral runt målet (inre platser först); mest närliggande enhet tar innersta platsen
       const n = ids.length; const slots: number[][] = [];
       const GA = 2.399963229728653;
+      const bearing = Math.atan2(z - this.wz(ids[0]), x - this.wx(ids[0])) + Math.PI / 2;
       for (let k = 0, tries = 0; slots.length < n && tries < n * 14; tries++, k++) {
-        const r = 0.95 * Math.sqrt(k + 0.5) * 0.9; const a = k * GA;
-        const sx = (c.x! + 0) + r * cosA(a), sz = (c.z! + 0) + r * sinA(a);
+        const line = formation === 1 && k < n;
+        const r = line ? Math.abs(k - (n - 1) / 2) * 1.15 : (formation === 2 ? 1.65 : 0.855) * Math.sqrt(k + 0.5);
+        const a = line ? bearing + (k < (n - 1) / 2 ? Math.PI : 0) : k * GA;
+        const sx = x + r * cosA(a), sz = z + r * sinA(a);
         if (this.isBlocked(sx, sz)) continue;
         const sc = this.cellOf(sx, sz); const sci = sc.j * g.n + sc.i;
         if (sc.i < 0 || sc.j < 0 || sc.i >= g.n || sc.j >= g.n) continue;
@@ -191,8 +261,9 @@ export class Sim {
 
   step() {
     // kommandon
-    if (this.queue.length) { for (const c of this.queue) { this.log.push({ ...c, tick: this.tick }); this.applyCmd(c); } this.queue.length = 0; }
-    this.eco.step(); this.combat.step(); this.skifte.step(); this.villages.step(); if (this.tick % 4 === 0) this.fog.step();
+    if (this.queue.length) { for (const c of this.queue) { this.log.push({ ...c, tick: this.tick }); this.dispatch(c); } this.queue.length = 0; }
+    if (this.routes.size) this.advanceRoutes();
+    this.eco.step(); this.combat.step(); this.skifte.step(); this.harbor.step(); this.villages.step(); if (this.tick % 4 === 0) this.fog.step();
     if (this.winner < 0) { for (const a of this.ais) a.step(); if (this.tick % 20 === 7) this.checkEnd(); }
     const n = this.grid.n, g = this.grid, cnt = this.count;
     // spatialt rutnät (2x2-rutor)
@@ -201,7 +272,7 @@ export class Sim {
     const R = 0.85, R2 = R * R;
     for (let i = 0; i < cnt; i++) {
       if (!this.combat.alive[i]) { this.vx[i] = this.vz[i] = 0; continue; }
-      const ux = this.x[i] / FX, uz = this.z[i] / FX; const speed = SPEED[this.type[i]] * (this.folk[this.team[i]] === 1 ? 1.0 : 1);
+      const ux = this.x[i] / FX, uz = this.z[i] / FX; const speed = SPEED[this.type[i]];
       // separation
       let sx = 0, sz = 0; const hx = ((this.x[i] >> 8) - g.ox) >> 1, hz = ((this.z[i] >> 8) - g.oz) >> 1;
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
@@ -225,7 +296,10 @@ export class Sim {
           if (moved < speed * 0.5 * 10 * DT) this.stall[i] += 10; else this.stall[i] = 0;
         }
         const chase = this.ord[i] === 2;
-        if ((!chase && (dist < 0.22 || (dist < 3.2 && this.stall[i] >= 30) || this.stall[i] >= 120)) || (chase && this.stall[i] >= 120)) { this.ord[i] = 0; this.stall[i] = 0; if (chase) this.combat.drop(i); }
+        if ((!chase && (dist < 0.22 || (dist < 3.2 && this.stall[i] >= 30) || this.stall[i] >= 120)) || (chase && this.stall[i] >= 120)) { if (this.stall[i] >= 120 && this.team[i] === 0 && !chase && !this.eco.job[i] && !this.combat.amove[i]) {
+            this.eco.msg('Vägen är blockerad. Välj en ny vägpunkt med högerklick.', 0);
+          }
+          this.ord[i] = 0; this.stall[i] = 0; if (chase) this.combat.drop(i); }
         else {
           if ((this.tick + i) % 4 === 0) this.los[i] = this.losClear(ux, uz, tx, tz) ? 1 : 0;
           let dirx = dx / dist, dirz = dz / dist;
@@ -278,7 +352,8 @@ export class Sim {
   hash(): number {
     let h = 0x811c9dc5;
     const mix = (v: number) => { h ^= v & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 8) & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 16) & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 24) & 0xff; h = Math.imul(h, 16777619); };
-    mix(this.folk[0] * 4 + this.folk[1]); mix(this.tick); mix(this.count); mix(this.winner); this.eco.hash(mix); this.combat.hash(mix); this.fog.hash(mix); this.skifte.hash(mix); this.villages.hash(mix);
+    for (const levels of this.research.levels) levels.forEach(mix);
+    mix(this.folk[0] * 4 + this.folk[1]); mix(this.tick); mix(this.count); mix(this.winner); this.eco.hash(mix); this.combat.hash(mix); this.fog.hash(mix); this.skifte.hash(mix); this.villages.hash(mix); this.harbor.hash(mix);
     for (let i = 0; i < this.count; i++) { mix(this.x[i]); mix(this.z[i]); mix(this.ord[i]); mix(this.tx[i]); mix(this.tz[i]); }
     return h >>> 0;
   }

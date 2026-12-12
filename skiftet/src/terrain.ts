@@ -7,6 +7,7 @@ import { GLSL_NOISE } from './glsl';
 export interface Sky { sunDir: THREE.Vector3 }
 export const shared = {
   time: { value: 0 },
+  tide: { value: new THREE.Vector2() },
   sunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3).normalize() },
   cloudAmount: { value: 0.5 },
   wind: { value: new THREE.Vector2(0.6, 0.25) },
@@ -58,10 +59,10 @@ export function buildTerrain(segs = 360) {
   geo.computeVertexNormals();
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uTime = shared.time; sh.uniforms.uCloud = shared.cloudAmount; sh.uniforms.uWind = shared.wind;
+    sh.uniforms.uTide = shared.tide; sh.uniforms.uTime = shared.time; sh.uniforms.uCloud = shared.cloudAmount; sh.uniforms.uWind = shared.wind;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = (modelMatrix*vec4(position,1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWP; uniform float uTime; uniform float uCloud; uniform vec2 uWind;\n${GLSL_NOISE}`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWP; uniform vec2 uTide; uniform float uTime; uniform float uCloud; uniform vec2 uWind;\n${GLSL_NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           vec2 q = vWP.xz;
@@ -74,6 +75,13 @@ export function buildTerrain(segs = 360) {
           base *= 0.86 + 0.28*n1 + 0.08*n3;
           base *= mix(1.0, 0.9 + 0.32*blades, grassy);
           base = mix(base, base*vec3(1.08,1.04,0.9), n2*0.5);
+          // Fukt följer strandlinjen. Den synliga förvarningen kryper uppför stranden.
+          float wash = 0.06 * sin(uTime * 1.8 + q.x * 0.6 + n2 * 4.0);
+          float heightOverSurf = vWP.y - uTide.x - wash - 0.12 * n1;
+          float wetEdge = 1.0 - smoothstep(0.04, 0.48 + uTide.y * 1.1, heightOverSurf);
+          float exposed = smoothstep(0.04, 0.28, heightOverSurf);
+          base *= mix(vec3(1.0), vec3(0.62, 0.75, 0.82), wetEdge * exposed);
+          base += vec3(0.08, 0.13, 0.15) * wetEdge * exposed * n3 * n3;
           diffuseColor.rgb = base;
           // molnskuggor
           float cs = fbm2(q*0.012 + uWind*uTime*0.012);

@@ -8,6 +8,7 @@ test('Stor karta: rutnät 208, fiendebas med härd och armé på flera frön', (
     const s = new M.Sim(g); s.setupMatch();
     assert.ok(s.eco.buildings.some(b => b.team === 1 && b.kind === 0), 'fiendens härd finns, frö ' + seed);
     let n1 = 0; for (let i = 0; i < s.count; i++) if (s.team[i] === 1) n1++; assert.ok(n1 >= 10, 'fiendens armé finns');
+    assert.equal(s.harbor.ports.length, 2);
     s.villages.on = true; s.villages.setup(); assert.equal(s.villages.list.length, 5, 'fem byar');
   }
 });
