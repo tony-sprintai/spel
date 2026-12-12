@@ -62,7 +62,7 @@ export function buildWater(heightTex: THREE.Texture) {
         col += uSunCol*caus*(1.0-d01)*0.10*uLight;
         // skum längs stranden
         float band = 0.30 + 0.12*sin(t*0.9 + p.x*0.35 + p.y*0.2) + 0.1*vnoise(p*1.7 + t*0.2);
-        float foam = smoothstep(band, band*0.35, depth) * smoothstep(-0.02, 0.04, depth);
+        float foam = (1.0 - smoothstep(band*0.35, band, depth)) * smoothstep(-0.02, 0.04, depth);
         float lace = smoothstep(0.35, 0.7, vnoise(p*4.5 + vec2(t*0.2,0.0)));
         foam *= 0.55 + 0.6*lace;
         float surf = smoothstep(0.0, 0.5, depth) * (1.0 - smoothstep(0.5, 1.1, depth));

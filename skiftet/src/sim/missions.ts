@@ -11,8 +11,8 @@ export interface Mission {
 }
 export const MISSIONS: Mission[] = [
   { name: 'Första hösten', seed: 7, level: 0, persona: 1, folk: 0, opp: 1, goal: 'tutorial', passive: true,
-    intro: ['Det är sen höst i hamnen vid Salthamn. Skördarna är inne och folket vill se att byn klarar vintern.', 'Havsfolkets äldste ber dig om tre saker: ett hus till de nyfödda, ett lager för vinterförråden, och ett folk som växer till 24 själar.', 'Grannarna i skogen är fredliga i höst. Lär dig grunderna medan det går.'],
-    goalText: 'Bygg ett Hus och ett Lager och växa till 24 folk.', tip: 'Handledningen i hörnet visar nästa steg.' },
+    intro: ['Det är sen höst i hamnen vid Salthamn. Skördarna är inne och folket vill se att byn klarar vintern.', 'Palatsfolkets äldste ber dig om tre saker: ett hus till de nyfödda, ett lager för vinterförråden, och ett folk som växer till 24 själar.', 'Grannarna i skogen är fredliga i höst. Lär dig grunderna medan det går.'],
+    goalText: 'Bygg ett Hus och ett Lager och väx till 24 invånare.', tip: 'Handledningen i hörnet visar nästa steg.' },
   { name: 'Svälten', seed: 21, level: 0, persona: 1, folk: 0, opp: 2, goal: 'conquer', nodeScale: 0.6, startRes: [120, 120, 0],
     intro: ['Två dåliga somrar har tömt markerna. Bärbuskarna ger hälften och skogen är glest.', 'Folket i bergen, som äger malmen, har stängt sina stigar. Du måste hushålla med varje bärbuske och bygga Lager nära det som finns kvar.', 'Ta ner fiendens Hjärta innan du själv svälter.'],
     goalText: 'Förstör fiendens Hjärta och Kasern. Fyndigheterna är små.', tip: 'Bygg åkrar tidigt, de tar aldrig slut.' },
@@ -20,7 +20,7 @@ export const MISSIONS: Mission[] = [
     intro: ['Stäppvandrarna har kommit till kusten med sina ryttare och vill ha ditt bräddfulla vad.', 'Äldste har sett tecken i vattnet: om fem minuter kommer flodvågen. Den slår ut allt som står för nära stranden, hos dig och hos dem.', 'Håll ut tills vågen har gått över och striden vänt. Tolv minuter.'],
     goalText: 'Överlev 12 minuter och behåll ditt Hjärta. Flodvågen kommer efter 5 min.', tip: 'Bygg inte för nära stranden. Vågen tar husen.' },
   { name: 'Torkans pris', seed: 58, level: 1, persona: 1, folk: 3, opp: 2, goal: 'conquer', shifts: [{ at: 3, variant: 1 }],
-    intro: ['Havsvandrarna har seglat över havet för att bo i ett land som inte vill ha dem. Efter tre minuter sjunker havet.', 'Torkan öppnar nya stigar och lägger malm i dagen, men den lägger också fienden nära. Bergsfolket i norr kommer snart.', 'Använd botten som havet lämnar, innan den gör det.'],
+    intro: ['Havsvandrarna har seglat över havet för att bo i ett land som inte vill ha dem. Efter tre minuter sjunker havet.', 'Torkan öppnar nya stigar och lägger malm i dagen, men den lägger också fienden nära. Hamnstäderna i norr kommer snart.', 'Använd botten som havet lämnar, innan den gör det.'],
     goalText: 'Förstör fiendens Hjärta och Kasern. Torkan kommer efter 3 min.', tip: 'Efter torkan finns ny malm i den torra botten.' },
   { name: 'Byarna', seed: 91, level: 1, persona: 1, folk: 2, opp: 1, goal: 'league', league: true,
     intro: ['Mellan er och Stäppvandrarna ligger fyra byar som ingen äger. De följer den som ger dem mat.', 'Hamnstäderna vinner sällan med svärd. Försörj byarna med 20 Mat i minuten och håll tre av dem trogna i fem minuter, så skriver de under förbundet.', 'Men Stäppvandrarna vet det också. De plundrar det de inte kan köpa.'],

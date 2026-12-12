@@ -3,7 +3,7 @@ import { FX } from './sim';
 import { BK, BCOST, UCOST, NT_MAT, NT_WOOD, NT_ORE, NT_FIELD, FIELD_SLOTS } from './eco';
 
 /** Datorn: spelar med samma regler och kommandon som spelaren, ingen resursfusk. Beslut var period:e tick. */
-export interface AiCfg { name: string; workers: number; wave0: number; waveGrow: number; grace: number; period: number; barracks: number; armyCap?: number }
+export interface AiCfg { name: string; persona?: number; workers: number; wave0: number; waveGrow: number; grace: number; period: number; barracks: number; armyCap?: number }
 export const LEVELS: AiCfg[] = [
   { name: 'Lärling', workers: 9, wave0: 6, waveGrow: 2, grace: 20 * 60 * 8, period: 40, barracks: 1, armyCap: 7 },
   { name: 'Gesäll', workers: 20, wave0: 16, waveGrow: 3, grace: 20 * 60 * 5.5, period: 14, barracks: 2, armyCap: 24 },
@@ -14,18 +14,36 @@ export const LEVELS: AiCfg[] = [
 /** Personligheter: Vargen pressar tidigt med små vågor, Bonden bygger ekonomi och kommer sent med stora vågor. */
 export const PERSONAS = ['Vargen', 'Bonden', 'Skuggan', 'Förbundaren'];
 export function makeCfg(level: number, persona: number): AiCfg {
-  const b = LEVELS[level];
+  const b = { ...LEVELS[level], persona };
+  if (persona === 1) return { ...b, name: b.name + ' (Bonden)', workers: b.workers + 4,
+    wave0: Math.min(b.armyCap ?? 100, b.wave0 + 4), grace: b.grace + 1200 };
   if (persona === 2) return { ...b, name: b.name + ' (Skuggan)', wave0: Math.max(7, b.wave0 - 5), grace: b.grace - 20 * 30 };
   if (persona === 3) return { ...b, name: b.name + ' (Förbundaren)', wave0: b.wave0 + 3 };
-  return { ...b, name: b.name + (persona === 0 ? ' (Vargen)' : ' (Bonden)') };
+  return { ...b, name: b.name + ' (Vargen)' };
 }
 
 export class Ai {
   private thr: number; private waving = false; private launched = 0;
   constructor(private sim: Sim, public team: number, public cfg: AiCfg, v = 0) { this.thr = cfg.wave0 + (v % 4) - 1; if (v) this.cfg = { ...cfg, workers: cfg.workers + (v % 3) * 2 - 2, grace: cfg.grace + ((v * 7) % 5 - 2) * 400 }; }
   private phase = 0; private stageT = 0; private stuck = new Map<number, { p: number; t: number }>();
-  private persona() { const n = this.cfg.name; return n.includes('Bonden') ? 1 : n.includes('Skuggan') ? 2 : n.includes('Förbundaren') ? 3 : 0; }
-  /** Skiften: leder när kartan ändras första gången efter 4,5 min och andra efter 9 min; följer annars efter ledaren. */
+  private persona() { return this.cfg.persona ?? 0; }
+  private deadlines = new Map<string, number>();
+  private due(task: string, interval: number) {
+    if (this.sim.tick < (this.deadlines.get(task) ?? 0)) return false;
+    this.deadlines.set(task, this.sim.tick + interval);
+    return true;
+  }
+  // Minns bara byggnader som verkligen observerats. Alla ser startlägen på minikartan.
+  private sightings = new Map<number, { kind: number; x: number; z: number }>();
+  private scan() {
+    const s = this.sim;
+    for (const b of s.eco.buildings) {
+      if (b.team === this.team || b.kind === BK.field || s.fog.at(this.team, b.x, b.z) !== 2) continue;
+      if (b.dead) this.sightings.delete(b.id);
+      else this.sightings.set(b.id, { kind: b.kind, x: b.x, z: b.z });
+    }
+    return [...this.sightings.values()];
+  }
   private saveCost: number[] = [0, 0, 0]; private saving = false; private saveStart = -1; private saveCool = 0; private oreLack = false;
   private save(c: number[]) {
     const s = this.sim, t = this.team; if (this.saveStart < 0) this.saveStart = s.tick;
@@ -35,10 +53,15 @@ export class Ai {
   private skifte() {
     this.saving = false; this.oreLack = false; if (this.sim.tick < this.saveCool) return;
     const s = this.sim, sk = s.skifte, t = this.team; const c = sk.cost(t); if (!c || sk.follow[t] >= 0) return;
+    if (s.scn?.shifts.some(a => !a.done)) return;
     const e = s.eco, afford = [0, 1, 2].every(k => e.res[t * 3 + k] >= c[k] + 40);
-    if (sk.level[t] < sk.stage) { if (afford) this.cmd({ type: 'shift', ids: [], kind: 0 }); else this.save(c); return; }
-    const when = 20 * 60 * [4.5, 9, 14, 19][sk.stage]; if (s.tick < when) return; if (!afford) { this.save(c); return; } this.saveStart = -1;
-    this.cmd({ type: 'shift', ids: [], kind: s.folk[t] === 3 && sk.stage === 2 ? 2 : sk.stage === 0 ? 1 : 1 - (sk.variants[sk.stage - 1] ?? 0) % 2 });
+    if (sk.level[t] < sk.stage) { if (afford) { this.saveStart = -1; this.cmd({ type: 'shift', ids: [], kind: 0 }); } else this.save(c); return; }
+    const when = 20 * 60 * [3.5, 7, 11, 15][sk.stage]; if (s.tick < when) return; if (!afford) { this.save(c); return; } this.saveStart = -1;
+    const exposed = e.buildings.filter(b => b.team === t && !b.dead && sk.threatened(0, b.x, b.z));
+    const floodEnemy = [...this.sightings.values()].some(b => sk.threatened(0, b.x, b.z));
+    const storm = s.folk[t] === 3 && (sk.stage === 2 || e.res[t * 3 + 1] < 100);
+    const wet = !exposed.length && (floodEnemy || (sk.sea < 0 && s.folk[t] !== 0));
+    this.cmd({ type: 'shift', ids: [], kind: storm ? 2 : wet ? 0 : 1 });
   }
   private cmd(c: Parameters<Sim['command']>[0]) { this.sim.command({ ...c, ai: true, team: this.team }); }
   private spot(kind: number, hx: number, hz: number): { x: number; z: number } | null {
@@ -49,6 +72,11 @@ export class Ai {
   step() {
     const s = this.sim, e = s.eco, t = this.team, cfg = this.cfg;
     if ((s.tick + t * 3) % cfg.period !== 0) return;
+    if (s.research.available(t) > 0) {
+      const order = this.persona() === 3 && s.villages.on ? [1, 0, 2] : this.persona() === 1 ? [0, 2, 1] : [2, 0, 1];
+      const kind = order.find(k => s.research.levels[t][k] < 2);
+      if (kind !== undefined) this.cmd({ type: 'research', ids: [], kind });
+    }
     this.skifte();
     const hearth = e.buildings.find(b => b.team === t && b.kind === BK.hearth && b.done && !b.dead);
     const res = (k: number) => e.res[t * 3 + k];
@@ -60,7 +88,7 @@ export class Ai {
     const home = hearth ?? bars[0]; const hx = home ? home.x : 0, hz = home ? home.z : 0;
     // byggen som fastnat får hjälp, och glöms efter 90 s så att de inte blockerar allt annat
     for (const b of e.buildings) { if (b.team !== t || b.done || b.dead || b.kind === BK.field) continue; const m = this.stuck.get(b.id); if (!m || m.p !== b.prog) { this.stuck.set(b.id, { p: b.prog, t: s.tick }); continue; }
-      if (s.tick - m.t > 600 && s.tick % 100 === 0 && ws.length) { const near = ws.slice().sort((x, y) => Math.hypot(s.x[x] / FX - b.x, s.z[x] / FX - b.z) - Math.hypot(s.x[y] / FX - b.x, s.z[y] / FX - b.z)).slice(0, 3); this.cmd({ type: 'assist', ids: near, bld: b.id }); } }
+      if (s.tick - m.t > 600 && ws.length && this.due('assist' + b.id, 100)) { const near = ws.slice().sort((x, y) => Math.hypot(s.x[x] / FX - b.x, s.z[x] / FX - b.z) - Math.hypot(s.x[y] / FX - b.x, s.z[y] / FX - b.z)).slice(0, 3); this.cmd({ type: 'assist', ids: near, bld: b.id }); } }
     const building = e.buildings.some(b => b.team === t && !b.done && !b.dead && b.kind !== BK.field && !(this.stuck.has(b.id) && s.tick - this.stuck.get(b.id)!.t > 1800));
     // --- arbetare in
     if (hearth && ws.length + hearth.queue.length < cfg.workers && hearth.queue.length < 2 && !(this.saving && ws.length >= 14) && afford(UCOST[0]) && e.pop(t) < e.popCap(t)) this.cmd({ type: 'train', ids: [], bld: hearth.id, utype: 0 });
@@ -74,9 +102,9 @@ export class Ai {
     const nField = e.buildings.filter(b => b.team === t && b.kind === BK.field && !b.dead).length;
     if (!building && !this.saving && home && res(1) >= 60 && cnt[NT_MAT] + cnt[NT_FIELD] > nField * FIELD_SLOTS - 1 && ws.length >= 8) { const p = this.spot(BK.field, hx, hz), b = builder(); if (p && b !== undefined && nField < 6) this.cmd({ type: 'build', ids: [b], kind: BK.field, x: p.x, z: p.z }); }
     // lager nära långväga fyndigheter, som en människa skulle bygga
-    const stores = e.buildings.filter(b => b.team === t && b.kind === BK.store && !b.dead).length;
+    const stores = e.buildings.filter(b => b.team === t && (b.kind === BK.store || b.kind === BK.camp) && !b.dead).length;
     if (!building && !this.saving && res(1) >= 60 && stores < 4 && ws.length >= 8) {
-      let far = -1, fd = 15; for (const w of ws) { const j = e.job[w]; if (j < 1 || j > 3) continue; const nd = e.nodes[e.jnode[w]]; if (!nd || nd.type === NT_ORE) continue; let dmin = 1e9; for (const b of e.buildings) if (b.team === t && !b.dead && b.done && (b.kind === BK.hearth || b.kind === BK.store)) dmin = Math.min(dmin, e.distToBld(b, nd.x, nd.z)); if (dmin > fd) { fd = dmin; far = e.jnode[w]; } }
+      let far = -1, fd = 15; for (const w of ws) { const j = e.job[w]; if (j < 1 || j > 3) continue; const nd = e.nodes[e.jnode[w]]; if (!nd || nd.type === NT_ORE) continue; let dmin = 1e9; for (const b of e.buildings) if (b.team === t && !b.dead && b.done && (b.kind === BK.hearth || b.kind === BK.store || b.kind === BK.camp)) dmin = Math.min(dmin, e.distToBld(b, nd.x, nd.z)); if (dmin > fd) { fd = dmin; far = e.jnode[w]; } }
       if (far >= 0) { const nd = e.nodes[far]; let placed = false; for (let r = 4; r < 11 && !placed; r += 1.5) for (let a = 0; a < 6.3 && !placed; a += 0.5) { const x = Math.round((nd.x + Math.cos(a) * r) * 2) / 2, z = Math.round((nd.z + Math.sin(a) * r) * 2) / 2; if (!e.canPlace(folk === 1 ? BK.camp : BK.store, x, z, t)) { const near = ws.filter(i => (e.job[i] === 1 || e.job[i] === 2) && Math.hypot(s.x[i] / FX - nd.x, s.z[i] / FX - nd.z) < 14).slice(0, 2); if (near.length) { this.cmd({ type: 'build', ids: near, kind: folk === 1 ? BK.camp : BK.store, x, z }); placed = true; } } } }
     }
     // --- lediga arbetare får jobb
@@ -93,26 +121,30 @@ export class Ai {
       if (k >= 0) { this.cmd({ type: 'gather', ids: [w], node: k }); cnt[e.nodes[k].type]++; }
     }
     // --- Förbund: försörj byar nära hemmet och släpp aldrig försörjningen om maten är tunn
-    const vil = s.villages; if (vil.on && home && s.tick % (cfg.period * (this.persona() === 3 ? 3 : 5)) === (t * 7) % (cfg.period * (this.persona() === 3 ? 3 : 5))) {
+    const vil = s.villages; if (vil.on && home && this.due('villages', cfg.period * (this.persona() === 3 ? 3 : 5))) {
       const mineN = vil.list.filter(v => v.owner === t).length;
-      if (mineN < (this.persona() === 3 ? 5 : 4) && res(0) >= 60 + 140) { let bi = -1, bd = 1e9; vil.list.forEach((v, k) => { if (v.owner === t || (v.owner >= 0 && v.trust > 40)) return; const d = Math.hypot(v.x - hx, v.z - hz); if (d < bd) { bd = d; bi = k; } }); if (bi >= 0) this.cmd({ type: 'feed', ids: [], kind: bi }); }
+      if (mineN < (this.persona() === 3 ? 5 : 4) && res(0) >= 60 + 140) { let bi = -1, bd = 1e9; vil.list.forEach((v, k) => { if (v.owner === t || (v.owner >= 0 && v.trust >= 25)) return; const d = Math.hypot(v.x - hx, v.z - hz); if (d < bd) { bd = d; bi = k; } }); if (bi >= 0) this.cmd({ type: 'feed', ids: [], kind: bi }); }
     }
     // --- folkens egna system
     if (home && !building && !this.saving) {
+      if (folk === 1 && res(1) >= BCOST[BK.camp][1] && ws.length >= 8 && !e.buildings.some(b => b.team === t && b.kind === BK.camp && !b.dead)) {
+        const p = this.spot(BK.camp, hx, hz), b = builder();
+        if (p && b !== undefined) this.cmd({ type: 'build', ids: [b], kind: BK.camp, x: p.x, z: p.z });
+      }
       if (folk === 0 && e.buildings.filter(b => b.team === t && b.kind === BK.tower && !b.dead).length < Math.min(1, Math.floor(s.tick / (20 * 60 * 3))) && res(1) >= 100 && res(2) >= 60) { const p = this.spot(BK.tower, hx, hz), b = builder(); if (p && b !== undefined) this.cmd({ type: 'build', ids: [b], kind: BK.tower, x: p.x, z: p.z }); }
       if (folk === 2 && !e.buildings.some(b => b.team === t && b.kind === BK.market && !b.dead) && res(1) >= 140 && ws.length >= 10) { const p = this.spot(BK.market, hx, hz), b = builder(); if (p && b !== undefined) this.cmd({ type: 'build', ids: [b], kind: BK.market, x: p.x, z: p.z }); }
     }
-    if (folk === 2 && s.tick % 400 === (t * 60) % 400 && e.buildings.some(b => b.team === t && b.kind === BK.market && b.done && !b.dead)) {
+    if (folk === 2 && this.due('market', 400) && e.buildings.some(b => b.team === t && b.kind === BK.market && b.done && !b.dead)) {
       let hi = 0, lo = 0; for (let k = 1; k < 3; k++) { if (res(k) > res(hi)) hi = k; if (res(k) < res(lo)) lo = k; }
       if (res(hi) >= 450 && res(lo) < 130 && hi !== lo) this.cmd({ type: 'trade', ids: [], kind: hi * 3 + lo });
       const mk = e.buildings.find(b => b.team === t && b.kind === BK.market && b.done && !b.dead);
       if (mk && mk.queue.length < 2 && types[11] < 4 && sol.length >= 8 && afford(UCOST[11]) && e.pop(t) < e.popCap(t) && s.tick > 20 * 60 * 4) this.cmd({ type: 'train', ids: [], bld: mk.id, utype: 11 });
       if (mk && mk.queue.length < 2 && types[7] < 6 && sol.length >= this.thr - 8 && afford(UCOST[7]) && e.pop(t) < e.popCap(t) && s.tick >= cfg.grace - 20 * 60) this.cmd({ type: 'train', ids: [], bld: mk.id, utype: 7 });
     }
-    if (folk === 1) { const cp = e.buildings.find(b => b.team === t && b.kind === BK.camp && b.done && !b.dead); if (cp && cp.queue.length < 2 && types[10] < 4 && sol.length >= 8 && afford(UCOST[10]) && e.pop(t) < e.popCap(t) && s.tick > 20 * 60 * 4 && s.tick % 100 === (t * 20) % 100) this.cmd({ type: 'train', ids: [], bld: cp.id, utype: 10 }); }
+    if (folk === 1) { const cp = e.buildings.find(b => b.team === t && b.kind === BK.camp && b.done && !b.dead); if (cp && cp.queue.length < 2 && types[10] < 4 && sol.length >= 8 && afford(UCOST[10]) && e.pop(t) < e.popCap(t) && s.tick > 20 * 60 * 4 && this.due('camp', 100)) this.cmd({ type: 'train', ids: [], bld: cp.id, utype: 10 }); }
     if (folk === 3 && home && !building && !this.saving && s.tick > 20 * 60 * 4 && !e.buildings.some(b => b.team === t && b.kind === BK.beacon && !b.dead) && res(1) >= 130 && res(2) >= 50) { const p = this.spot(BK.beacon, hx, hz), b = builder(); if (p && b !== undefined) this.cmd({ type: 'build', ids: [b], kind: BK.beacon, x: p.x, z: p.z }); }
     // --- armé
-    const affordU = (c: number[]) => afford(c) && (!this.saving || [0, 1, 2].every(k => c[k] === 0 || res(k) >= this.saveCost[k] + 40));
+    const affordU = (c: number[]) => afford(c) && (c !== UCOST[3] || s.skifte.level[t] > 0) && (!this.saving || [0, 1, 2].every(k => c[k] === 0 || res(k) >= this.saveCost[k] + 40));
     for (const b of bars) {
       if (!b.done || b.queue.length >= 2 || sol.length >= (cfg.armyCap ?? 999)) continue;
       const u2 = folk === 0 ? 9 : folk === 3 ? 12 : -1;
@@ -123,17 +155,25 @@ export class Ai {
       for (const u of order) if (affordU(UCOST[u]) && e.pop(t) < e.popCap(t) && (ws.length >= Math.min(cfg.workers, 12) || res(0) > 250)) { this.cmd({ type: 'train', ids: [], bld: b.id, utype: u }); types[u]++; break; }
     }
     // --- försvar och anfall
-    const foes = this.sim.eco.buildings.filter(b => b.team !== t && !b.dead && b.kind !== BK.field);
-    let threat = -1; const mine = e.buildings.filter(b => b.team === t && !b.dead && b.kind !== BK.field); if (mine.length) for (let i = 0; i < s.count && threat < 0; i++) { if (s.team[i] === t || !s.combat.alive[i]) continue; for (const b of mine) if (Math.hypot(s.x[i] / FX - b.x, s.z[i] / FX - b.z) < 18) { threat = i; break; } }
+    const foes = this.scan();
+    let threat = -1; const mine = e.buildings.filter(b => b.team === t && !b.dead && b.kind !== BK.field); if (mine.length) for (let i = 0; i < s.count && threat < 0; i++) { if (s.team[i] === t || !s.combat.alive[i] || s.fog.at(t, s.wx(i), s.wz(i)) !== 2) continue; for (const b of mine) if (Math.hypot(s.x[i] / FX - b.x, s.z[i] / FX - b.z) < 18) { threat = i; break; } }
     const free = sol.filter(i => s.combat.tgt[i] < 0 && s.combat.tgtB[i] < 0 && s.ord[i] !== 2);
     if (threat >= 0) { const ids = free.filter(i => !s.combat.amove[i] || s.ord[i] === 0); if (ids.length) this.cmd({ type: 'move', ids, x: s.x[threat] / FX, z: s.z[threat] / FX, amove: true }); return; }
-    const known = s.tick > 20 * 60 * 3.5 || foes.some(b => s.fog.at(t, b.x, b.z) > 0);
-    if (!this.waving && sol.length >= Math.max(5, this.thr - Math.max(0, Math.floor((s.tick - cfg.grace) / (20 * 60 * 2))) * 2) && s.tick >= cfg.grace && known && foes.length) { this.waving = true; this.phase = 0; this.stageT = s.tick; this.launched = sol.length; this.thr += cfg.waveGrow; }
+    if (!foes.length && s.tick >= cfg.grace && free.length && this.due('scout', 400)) {
+      const start = s.eco.startSites[1 - t];
+      if (start) {
+        const scouts = free.filter(i => !s.ord[i]).sort((a, b) => Number(s.type[b] === 3) - Number(s.type[a] === 3));
+        const angle = Math.floor(s.tick / 400) * 2.4;
+        const radius = s.fog.at(t, start.x, start.z) ? 16 : 0;
+        if (scouts.length) this.cmd({ type: 'move', ids: scouts.slice(0, 2), x: start.x + Math.cos(angle) * radius, z: start.z + Math.sin(angle) * radius, amove: true });
+      }
+    }
+    if (!this.waving && sol.length >= Math.max(5, this.thr - Math.max(0, Math.floor((s.tick - cfg.grace) / (20 * 60 * 2))) * 2) && s.tick >= cfg.grace && foes.length) { this.waving = true; this.phase = 0; this.stageT = s.tick; this.launched = sol.length; this.thr += cfg.waveGrow; }
     if (this.waving) {
       if (sol.length < Math.max(3, this.launched * (0.3)) || !foes.length) { this.waving = false; if (home) this.cmd({ type: 'move', ids: sol, x: hx + 4, z: hz + 4 }); return; }
       let cx = 0, cz = 0; for (const i of sol) { cx += s.x[i] / FX; cz += s.z[i] / FX; } cx /= sol.length; cz /= sol.length;
       let best = foes[0], bd = 1e18;
-      if (s.villages.on) { const tv = s.villages.list.filter(v => v.owner >= 0 && v.owner !== t && v.trust >= 30).sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz))[0]; if (tv && (this.persona() === 2 || s.tick % 2400 < 1500)) { const ids2 = free.filter(i => s.ord[i] === 0 || !s.combat.amove[i]); if (ids2.length) this.cmd({ type: 'move', ids: ids2, x: tv.x, z: tv.z, amove: true }); return; } } for (const b of foes) { const raid = false && (b.kind === BK.field || b.kind === BK.store || b.kind === BK.house) ? 900 : 0; const d = (b.x - cx) ** 2 + (b.z - cz) ** 2 - (b.kind === BK.hearth && !raid ? 400 : 0) - raid; if (d < bd) { bd = d; best = b; } }
+      if (s.villages.on) { const tv = s.villages.list.filter(v => v.owner >= 0 && v.owner !== t && v.trust >= 30).sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz))[0]; if (tv && (this.persona() === 2 || s.tick % 2400 < 1500)) { const ids2 = free.filter(i => s.ord[i] === 0 || !s.combat.amove[i]); if (ids2.length) this.cmd({ type: 'move', ids: ids2, x: tv.x, z: tv.z, amove: true }); return; } } for (const b of foes) { const raid = this.persona() === 2 && (b.kind === BK.store || b.kind === BK.house || b.kind === BK.market) ? 900 : 0; const d = (b.x - cx) ** 2 + (b.z - cz) ** 2 - (b.kind === BK.hearth && !raid ? 400 : 0) - raid; if (d < bd) { bd = d; best = b; } }
       // samla styrkan på ett uppställningsställe 24 bort från målet innan anfallet, så att den kommer fram samtidigt
       if (this.phase === 0 && home) {
         const dx = hx - best.x, dz = hz - best.z, dl = Math.hypot(dx, dz) || 1, px = best.x + dx / dl * 24, pz = best.z + dz / dl * 24;

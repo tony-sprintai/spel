@@ -1,8 +1,34 @@
-# Skiftet (arbetsnamn), M0 stilprototyp
+# Skiftet · Havsfolkens tid
 
-Realtidsstrategi i webbläsaren, för dator. M0 visar bara stilen: terräng, vatten, dygnsljus, byggnader, enheter och kamera. Inget spelbart än.
+Realtidsstrategi i webbläsaren för dator med mus och tangentbord. Öppna index.html eller servera mappen som statiska filer. GitHub Pages använder den incheckade game.js.
 
-- Källkod: `src/` (TypeScript), bygg med `npm install && npm run build` (esbuild till `game.js`). `game.js` är incheckad så att GitHub Pages fungerar direkt.
-- Styrning: WASD eller pilar, mushjul zoom, höger- eller mittenknapp dra, Q och E vrider, Home återställer, Esc öppnar inställningar.
-- Inställningar har kvalitet (auto, låg, medel, hög), tid på dagen, ett slag med 400 enheter och en flytmätning på 10 sekunder.
-- Settingen (riktning H) och färgerna ligger i `src/theme.ts`.
+## Börja spela
+
+Välj **Lär dig spela** för första kampanjuppdraget. Knappen **Visa på kartan** hjälper dig hitta en arbetare eller byggnad. I en fri match väljer du folk och personlighet innan du startar med en svårighetsgrad. Den röda rutan på minikartan visar motståndarens startplats.
+
+- Markera med vänsterklick eller dra en ruta. Alt behåller arbetare i blandade grupper. Dubbelklick väljer samma enhetstyp på skärmen.
+- Högerklick ger order. Shift + högerklick köar nästa order för varje vald enhet. En arbetare med en köad order lämnar sin last innan nästa jobb börjar. X stoppar och tömmer kön. C och vänsterklick ger anfallsmarsch.
+- Växla mellan kompakt, linje och utspridd för nästa gemensamma marsch. Ctrl eller Cmd + 1–9 sparar grupper. Dubbeltryck på en siffra centrerar kameran.
+- H bygger hus, L lager, K kasern och G åker. T tränar första tillgängliga enhetstyp i markerad produktionsbyggnad.
+- WASD eller piltangenter flyttar kameran. Mushjul zoomar, Q och E vrider. Escape avbryter ett aktivt val eller öppnar pausmenyn. P pausar direkt.
+- Förhandsgranska Vått och Torrt med pekaren. Minikartan visar förändrad strandlinje och röda ringar runt egna byggnader som riskerar att rasa. Varje inlärt Skifte ger ett permanent forskningsval. Varje inriktning har två steg.
+- Förbundsseger kräver minst tre byar med minst 50 procent trohet i fem minuter i sträck. Att försörja en by kostar 60 mat och sedan 20 mat per minut.
+
+## Spara och ladda
+
+Manuell sparning och autosparning var 30:e spelsekund har varsin plats i webbläsaren på aktuell adress. Ett nytt parti kan ersätta senaste autosparningen. Gamla kommandologgar i format 4 ligger kvar separat och kan öppnas med föregående version. Format 5 lagrar simuleringens tillstånd, inklusive datorns beslut och väntande order.
+
+## Utveckling
+
+Kör följande i skiftet med Node och npm.
+
+```sh
+npm ci
+npm run typecheck
+npm test
+npm run build
+```
+
+Bygg med `node build.mjs --dev` för en ny lokal källkarta. Produktionsbygget är minifierat och använder ingen källkarta.
+
+För att mäta spelbalansen efter testbygget kan du köra `node test/league.mjs > resultat.csv`. Fyra parallella arbetstrådar spelar totalt 512 partier med 25 minuters speltak. Varje sida får samma personlighet och nivå. Varje kombination av karta och nivå får en av fyra personligheter. Vinnarsida −1 betyder att matchen nådde tidsgränsen. För folkbalans bör matcher mellan samma folk räknas separat.

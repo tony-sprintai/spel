@@ -1,5 +1,5 @@
 import type { Sim } from './sim';
-import { FX } from './sim';
+import { FX, expand } from './sim';
 import { BK } from './eco';
 
 /** Strid: träffpoäng, mål, jakt, attack med nedkylning, dödsfall och byggnadsskada. Heltal och fast ordning. */
@@ -24,9 +24,9 @@ const BUILD_DIV = 2;   // vanliga vapen gör hälften mot byggnader
 
 /** Folken skiljer sig i system (se eco.ts, skifte.ts, ai.ts), här bara små procenttal. Index 0 till 3 = A till D. */
 export const FOLK = [
-  { name: 'Palatsfolket', short: 'A', info: 'Bofasta: byggnader nära Hjärtat ger +20 % skörd. Torn, Murbrytare och Pansarvakt. Förlorar skördebonusen när havet står högt (Vått).', color: 0x3f7fd0 },
+  { name: 'Palatsfolket', short: 'A', info: 'Bofasta: arbetare nära Hjärtat får +20 % skörd. Torn, Murbrytare och Pansarvakt. Förlorar skördebonusen när havet står högt (Vått).', color: 0x3f7fd0 },
   { name: 'Stäppvandrarna', short: 'B', info: 'Vandrare: Läger som kan packas, starka Ryttare, dubbelt så tidig Skifte-förvarning. Ryttare och Pilryttare.', color: 0x5aa84a },
-  { name: 'Hamnstäderna', short: 'C', info: 'Handlare: Marknad växlar resurser (25 % förlust), Hyrlingar för Malm försvinner efter 5 min. Livvakt.', color: 0x9a58c8 },
+  { name: 'Hamnstäderna', short: 'C', info: 'Handlare: +14 % skörd. Marknad växlar resurser (25 % förlust), Hyrlingar för Malm försvinner efter 5 min. Livvakt.', color: 0x9a58c8 },
   { name: 'Havsvandrarna', short: 'D', info: 'Skiftare: Skiften 40 % billigare, +16 % skörd och en tredje variant, Storm. Stormbärare, Vågbrytare och Fyr (ser långt).', color: 0xe0902d },
 ];
 export class Combat {
@@ -34,6 +34,13 @@ export class Combat {
   kills = [0, 0];
   constructor(private sim: Sim) {
     const c = sim.cap; this.hp = new Int32Array(c); this.alive = new Uint8Array(c); this.tgt = new Int32Array(c).fill(-1); this.tgtB = new Int32Array(c).fill(-1); this.cd = new Uint8Array(c); this.face = new Int32Array(c); this.auto = new Uint8Array(c); this.amove = new Uint8Array(c); this.mvx = new Int32Array(c); this.mvz = new Int32Array(c);
+  }
+  grow(size: number) {
+    this.hp = expand(this.hp, size); this.alive = expand(this.alive, size);
+    this.tgt = expand(this.tgt, size, -1); this.tgtB = expand(this.tgtB, size, -1);
+    this.cd = expand(this.cd, size); this.face = expand(this.face, size);
+    this.auto = expand(this.auto, size); this.amove = expand(this.amove, size);
+    this.mvx = expand(this.mvx, size); this.mvz = expand(this.mvz, size);
   }
   init(id: number, type: number) { this.hp[id] = HP[type]; this.alive[id] = 1; this.tgt[id] = -1; this.tgtB[id] = -1; this.cd[id] = 0; }
   drop(i: number) { this.tgt[i] = -1; this.tgtB[i] = -1; this.auto[i] = 0; }
@@ -82,7 +89,7 @@ export class Combat {
         if (best >= 0) { this.tgt[i] = best; this.auto[i] = 1; t = best; }
         else { for (const b of eco.buildings) { if (b.dead || b.team === s.team[i] || b.kind === BK.field || !b.done) continue; if (eco.distToBld(b, ux, uz) < 6) { this.tgtB[i] = b.id; this.auto[i] = 1; tb = b.id; break; } } }
         if (t < 0 && tb < 0) {
-          if (this.amove[i] && s.ord[i] === 0 && (s.tick + i) % 10 === 3) {
+          if (this.amove[i] && s.ord[i] === 0 && (s.tick + i) % 10 === 0) {
             const mx = this.mvx[i] / FX, mz = this.mvz[i] / FX;
             if (Math.hypot(mx - ux, mz - uz) > 3.5) s.orderMove([i], mx, mz); else this.amove[i] = 0;
           }

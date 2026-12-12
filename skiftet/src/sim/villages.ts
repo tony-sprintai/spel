@@ -45,7 +45,7 @@ export class Villages {
     if (!this.on || !this.list.length) return; const s = this.sim, e = s.eco;
     if (s.tick % 60 === 0) {
       for (const v of this.list) {
-        if (v.owner >= 0) { if (e.res[v.owner * 3] >= 1) { e.res[v.owner * 3] -= 1; v.trust = Math.min(100, v.trust + 2); } else v.trust -= 3; }
+        if (v.owner >= 0) { if (e.res[v.owner * 3] >= 1) { e.res[v.owner * 3] -= 1; v.trust = Math.min(100, v.trust + 2 + s.research.levels[v.owner][1]); } else v.trust -= 3; }
         let foe = 0; for (let i = 0; i < s.count; i++) { if (!s.combat.alive[i] || s.type[i] === 0) continue; if (v.owner >= 0 && s.team[i] === v.owner) continue; if (Math.abs(s.x[i] / FX - v.x) < 7 && Math.abs(s.z[i] / FX - v.z) < 7) foe++; }
         if (foe) v.trust -= Math.min(10, 3 + foe); if (v.trust <= 0) { v.trust = 0; if (v.owner >= 0) { e.msg(v.name + ' föll ifrån', v.owner); v.owner = -1; } }
       }

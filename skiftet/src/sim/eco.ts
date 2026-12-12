@@ -1,7 +1,7 @@
 import type { Sim } from './sim';
-import { FX } from './sim';
+import { FX, expand } from './sim';
 import { genScatter } from '../scatter';
-import { PLACES, FOOT, ENEMY_SITE } from '../world';
+import { PLACES, FOOT, ENEMY_SITE, footprintBlocked } from '../world';
 import { BHP } from './combat';
 import { MAP_SIZE } from '../mapsize';
 
@@ -22,8 +22,8 @@ export const BCOST: number[][] = [[0, 0, 0], [0, 40, 0], [0, 60, 0], [0, 60, 0],
 export const BTIME = [0, 500, 600, 400, 1000, 700, 600, 700, 600];              // ticks med en byggare
 export const BSIZE: [number, number][] = [[6.6, 5.2], [2.3, 2.2], [4.4, 3.3], [3.0, 2.5], [6.3, 3.5], [2.9, 2.9], [3.6, 3.2], [3.8, 3.0], [2.4, 2.4]];
 export const POP_HOUSE = 8, POP_BASE = 20, POP_MAX = 150;
-export const UCOST: number[][] = [[50, 0, 0], [60, 40, 0], [40, 50, 0], [70, 0, 30], [200, 0, 150], [0, 100, 60], [100, 40, 60], [0, 0, 30], [50, 30, 45], [70, 20, 30], [90, 30, 60], [0, 0, 70], [40, 50, 30]];
-export const UTIME = [300, 400, 400, 440, 800, 700, 480, 200, 520, 560, 500, 420, 480];
+export const UCOST: number[][] = [[50, 0, 0], [60, 40, 0], [40, 50, 0], [70, 0, 30], [200, 0, 150], [0, 85, 50], [100, 40, 60], [0, 0, 40], [45, 25, 35], [60, 20, 25], [90, 30, 60], [0, 0, 85], [40, 40, 25]];
+export const UTIME = [300, 400, 400, 440, 800, 620, 510, 220, 470, 510, 540, 450, 440];
 export const UNAMES = ['Arbetare', 'Hållare', 'Kastare', 'Löpare', 'Hövding', 'Murbrytare', 'Ryttare', 'Hyrling', 'Stormbärare', 'Pansarvakt', 'Pilryttare', 'Livvakt', 'Vågbrytare'];
 export const TRAINS: number[][] = [[0], [], [], [], [1, 2, 3], [], [0, 1, 2], []];
 /** Folkens egna enheter och var de tränas: [byggnadstyp, enhet]. */
@@ -42,6 +42,20 @@ export class Eco {
   job: Uint8Array; jnode: Int32Array; carry: Uint8Array; ctype: Uint8Array; jtimer: Uint16Array; jtry: Uint8Array;
   constructor(private sim: Sim) {
     const c = sim.cap; this.job = new Uint8Array(c); this.jnode = new Int32Array(c).fill(-1); this.carry = new Uint8Array(c); this.ctype = new Uint8Array(c); this.jtimer = new Uint16Array(c); this.jtry = new Uint8Array(c);
+  }
+  grow(size: number) {
+    this.job = expand(this.job, size); this.jnode = expand(this.jnode, size, -1);
+    this.carry = expand(this.carry, size); this.ctype = expand(this.ctype, size);
+    this.jtimer = expand(this.jtimer, size); this.jtry = expand(this.jtry, size);
+    this.jbld = expand(this.jbld, size);
+  }
+  // Ett hus äger exakt de rutor som togs i anspråk när det byggdes.
+  private cells = new Map<number, number[]>();
+  private occupancy = new Uint16Array(this.sim.grid.n ** 2);
+  occupied(k: number) { return this.occupancy[k] > 0; }
+  private occupy(id: number, cells: number[]) {
+    this.cells.set(id, cells);
+    for (const k of cells) { this.occupancy[k]++; this.sim.grid.blocked[k] = 1; }
   }
   /** Startläge: byn, fyndigheter och startresurser för lag 0 och 1. */
   setupWorld(cos: (a: number) => number, sin: (a: number) => number) {
@@ -62,12 +76,23 @@ export class Eco {
     for (const f of FOOT) {
       const p = pid(f.id); const kind = f.id === 'hearth' ? 0 : f.id.startsWith('house') ? 1 : f.id === 'store' ? 2 : f.id === 'barracks' ? 4 : 5;
       const hw = f.r ?? f.hw, hd = f.r ?? f.hd;
+      const g = this.sim.grid, cells: number[] = [];
+      const r = Math.ceil(hw + hd + Math.abs(f.cz) + 1);
+      for (let j = Math.floor(p.z - g.oz) - r; j <= p.z - g.oz + r; j++)
+        for (let i = Math.floor(p.x - g.ox) - r; i <= p.x - g.ox + r; i++)
+          if (i >= 0 && j >= 0 && i < g.n && j < g.n && footprintBlocked(g.ox + i + 0.5, g.oz + j + 0.5, 0.1, f.id)) cells.push(j * g.n + i);
+      this.occupy(this.buildings.length, cells);
       this.buildings.push({ id: this.buildings.length, kind, team: 0, x: p.x, z: p.z, c: cos(p.rot), s: sin(p.rot), hw, hd, cz: f.cz, prog: 1, total: 1, done: true, queue: [], timer: 0, rx: p.x, rz: p.z + 8, rnode: -1, hp: BHP[kind] });
     }
     for (const id of ['field1', 'field2']) { const p = pid(id); this.addField(p.x, p.z, true); }
     if (E) this.buildEnemyBase(E);
+    this.startSites = [0, 1].map(t => {
+      const h = this.buildings.find(b => b.team === t && b.kind === BK.hearth);
+      return h && { x: h.x, z: h.z };
+    });
     for (let t = 0; t < 2; t++) { this.res[t * 3] = 250; this.res[t * 3 + 1] = 250; this.res[t * 3 + 2] = 60; }
   }
+  startSites: ({ x: number; z: number } | undefined)[] = [];
   enemy: { x: number; z: number } | null = null;
   /** Nåbar plats långt från byn där en hel bas ryms. */
   private findEnemySite(): { x: number; z: number } | null { return ENEMY_SITE; }
@@ -83,7 +108,7 @@ export class Eco {
     this.nodes.push({ x, z, type: NT_FIELD, kind: 'field', idx: b.id, amt: 1 << 28, alive: done, reach: 2.2, bld: b.id });
     return b;
   }
-  popCap(team: number) { let c = POP_BASE; for (const b of this.buildings) if (b.team === team && b.done && !b.dead && b.kind === BK.house) c += POP_HOUSE; else if (b.team === team && b.done && !b.dead && b.kind === BK.camp) c += 4; return Math.min(POP_MAX, c); }
+  popCap(team: number) { let c = POP_BASE; for (const b of this.buildings) if (b.team === team && b.done && !b.dead && b.kind === BK.house) c += POP_HOUSE + 2 * this.sim.research.levels[team][1]; else if (b.team === team && b.done && !b.dead && b.kind === BK.camp) c += 4; return Math.min(POP_MAX, c); }
   pop(team: number, withQueue = true) { let n = 0; const s = this.sim; for (let i = 0; i < s.count; i++) if (s.team[i] === team && s.combat.alive[i]) n++; if (withQueue) for (const b of this.buildings) if (b.team === team && !b.dead) n += b.queue.length; return n; }
   nodeOfField(bi: number) { return this.nodes.findIndex(n => n.bld === bi); }
 
@@ -109,7 +134,9 @@ export class Eco {
   }
   private stamp(b: Bld) {
     const g = this.sim.grid; const i0 = Math.floor(b.x - b.hw - 0.2 - g.ox), i1 = Math.floor(b.x + b.hw + 0.2 - g.ox), j0 = Math.floor(b.z - b.hd - 0.2 - g.oz), j1 = Math.floor(b.z + b.hd + 0.2 - g.oz);
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) g.blocked[j * g.n + i] = 1;
+    const cells: number[] = [];
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) cells.push(j * g.n + i);
+    this.occupy(b.id, cells);
     this.sim.invalidateFlows();
   }
 
@@ -119,10 +146,11 @@ export class Eco {
   private pay(team: number, c: number[], sign: number) { for (let k = 0; k < 3; k++) this.res[team * 3 + k] -= sign * c[k]; }
   clear(id: number) { this.job[id] = 0; this.jnode[id] = -1; }
   private workers(ids: number[]) { const s = this.sim; return ids.filter(i => i >= 0 && i < s.count && s.type[i] === 0).sort((a, b) => a - b); }
-  gather(ids: number[], node: number) {
+  gather(ids: number[], node: number, manual = false) {
     const n = this.nodes[node]; if (!n || !n.alive) return; const s = this.sim;
     for (const i of this.workers(ids)) {
       if (n.type === NT_FIELD && this.fieldCount(node, i) >= FIELD_SLOTS) { this.msg('Åkern är full', s.team[i]); continue; }
+      if (manual && s.team[i] === 0) s.progress.gathered = true;
       if (this.ctype[i] !== n.type) this.carry[i] = 0; this.ctype[i] = n.type;
       this.job[i] = 1; this.jnode[i] = node; this.jtry[i] = 0; this.orderTo(i, n.x, n.z);
     }
@@ -131,7 +159,7 @@ export class Eco {
   private orderTo(i: number, x: number, z: number) { this.sim.orderMove([i], x, z); }
   build(ids: number[], kind: number, x: number, z: number) {
     const ws = this.workers(ids); if (!ws.length) return; const team = this.sim.team[ws[0]];
-    if (kind < 1 || kind > 8 || kind === 3 && false) return; if (FOLK_BUILD[kind] !== undefined && FOLK_BUILD[kind] !== this.sim.folk[team]) { this.msg('Inte ditt folks byggnad', team); return; }
+    if (kind < 1 || kind > 8) return; if (FOLK_BUILD[kind] !== undefined && FOLK_BUILD[kind] !== this.sim.folk[team]) { this.msg('Inte ditt folks byggnad', team); return; }
     const why = this.canPlace(kind, x, z, team); if (why) { this.msg(why, team); return; }
     const lack = this.canAfford(team, BCOST[kind]); if (lack >= 0) { this.msg('För lite ' + RES[lack], team); return; }
     this.pay(team, BCOST[kind], 1);
@@ -205,7 +233,7 @@ export class Eco {
         if (++this.jtimer[i] * this.gatherPct(i) >= GT[n.type] * 100) {
           this.jtimer[i] = 0; this.carry[i]++; this.ctype[i] = n.type === NT_FIELD ? NT_MAT : n.type;
           if (n.type !== NT_FIELD && --n.amt <= 0) { n.alive = false; this.events.push({ kind: 'depleted', node: this.jnode[i] }); }
-          if (this.carry[i] >= CARRY) this.toDrop(i);
+          if (this.carry[i] >= CARRY + 2 * s.research.levels[s.team[i]][0]) this.toDrop(i);
         }
       } else if (j === 3) {
         const b = this.buildings[this.jbld[i]];
@@ -213,6 +241,7 @@ export class Eco {
         if (s.ord[i] === 0) {
           if (this.distToBld(b, ux, uz) <= 1.9) {
             const rk = this.ctype[i] === NT_FIELD ? 0 : this.ctype[i]; this.res[s.team[i] * 3 + rk] += this.carry[i]; this.carry[i] = 0;
+            if (s.hasNext(i)) { this.clear(i); continue; }
             const n = this.nodes[this.jnode[i]]; this.job[i] = 1; this.jtry[i] = 0;
             if (n && n.alive) this.orderTo(i, n.x, n.z); else { const k = n ? this.nearestNode(n.type, n.x, n.z, 12, i) : -1; if (k >= 0) { this.jnode[i] = k; this.orderTo(i, this.nodes[k].x, this.nodes[k].z); } else this.clear(i); }
           } else if (this.jtry[i]++ < 8) { const p = this.edgePoint(b, ux, uz); this.orderTo(i, p.x, p.z); } else this.clear(i);
@@ -229,18 +258,21 @@ export class Eco {
       if (b.dead) continue;
       if (!b.done && cnt[b.id]) {
         b.prog += PROG[Math.min(cnt[b.id], 7)];
-        if (b.prog >= b.total) { b.done = true; b.prog = b.total; if (b.kind === BK.field) { const k = this.nodeOfField(b.id); if (k >= 0) this.nodes[k].alive = true; } this.events.push({ kind: 'built', bld: b.id }); }
+        if (b.prog >= b.total) { b.done = true; b.prog = b.total; if (b.team === 0) s.progress.built[b.kind]++; if (b.kind === BK.field) { const k = this.nodeOfField(b.id); if (k >= 0) this.nodes[k].alive = true; } this.events.push({ kind: 'built', bld: b.id }); }
       }
       if (b.done && b.queue.length) {
         if (--b.timer <= 0) {
-          const ut = b.queue.shift()!; const id = this.spawnAt(b, ut);
+          const ut = b.queue[0], id = this.spawnAt(b, ut);
+          if (id < 0) { b.timer = 1; continue; }
+          b.queue.shift();
+          if (b.team === 0) s.progress.trained[ut === 0 ? 0 : 1]++;
           if (b.queue.length) b.timer = UTIME[b.queue[0]];
           if (id >= 0) { this.events.push({ kind: 'trained', unit: id, bld: b.id }); if (b.rnode >= 0 && ut === 0 && this.nodes[b.rnode]?.alive) this.gather([id], b.rnode); else if (b.rx !== b.x || b.rz !== b.z) this.sim.orderMove([id], b.rx, b.rz); }
         }
       }
     }
   }
-  jbld: Int32Array = new Int32Array(1200);
+  jbld = new Int32Array(this.sim.cap);
   /** Skördefart i procent: Palatsfolkets närhetsbonus när arbetaren är nära det egna Hjärtat. */
   private gatherPct(i: number): number {
     const s = this.sim, t = s.team[i]; if (s.folk[t] === 2) return 114; if (s.folk[t] === 3) return 116; if (s.folk[t] !== 0) return 100;
@@ -262,8 +294,11 @@ export class Eco {
     const b = this.buildings[bi]; if (!b || b.dead) return; b.dead = true; b.queue.length = 0; b.hp = 0;
     const g = this.sim.grid;
     if (b.kind !== BK.field) {
-      const r = Math.max(b.hw, b.hd) + 1.2; const i0 = Math.floor(b.x - r - g.ox), i1 = Math.floor(b.x + r - g.ox), j0 = Math.floor(b.z - r - g.oz), j1 = Math.floor(b.z + r - g.oz);
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { if (i < 0 || j < 0 || i >= g.n || j >= g.n) continue; const cx = g.ox + i + 0.5, cz = g.oz + j + 0.5; if (this.distToBld(b, cx, cz) < 0.35) g.blocked[j * g.n + i] = 0; }
+      for (const k of this.cells.get(b.id) ?? []) {
+        this.occupancy[k]--;
+        g.blocked[k] = this.occupied(k) || g.terrain?.[k] || g.water?.[k] ? 1 : 0;
+      }
+      this.cells.delete(b.id);
       this.sim.invalidateFlows();
     } else { const k = this.nodeOfField(bi); if (k >= 0) this.nodes[k].alive = false; }
     this.events.push({ kind: 'destroyed', bld: bi });
@@ -278,6 +313,7 @@ export class Eco {
   private spawnAt(b: Bld, ut: number): number {
     const s = this.sim; const p = this.edgePoint(b, b.x + b.s * 20 + 0, b.z + b.c * 20);   // framsidan
     const c = s.cellOf(p.x, p.z); const cell = s.freeCell(c.i, c.j); const g = s.grid;
+    if (g.blocked[cell]) return -1;
     return s.spawn(ut as 0, b.team, g.ox + (cell % g.n) + 0.5, g.oz + ((cell / g.n) | 0) + 0.5);
   }
   /** Startjobb: två arbetare per åker, resten på närmaste träd. */

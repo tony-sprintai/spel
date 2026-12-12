@@ -8,3 +8,5 @@ export { resetScatter } from '../scatter';
 export * from './skifte';
 export * from './villages';
 export * from './missions';
+export * from './research';
+export * from './save';

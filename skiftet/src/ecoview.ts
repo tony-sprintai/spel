@@ -30,11 +30,11 @@ export class EcoView {
     const nb = eco.nodes.filter(n => n.kind === 'bus').length, no = eco.nodes.filter(n => n.kind === 'ore').length;
     this.berries = new THREE.InstancedMesh(bgeo, new THREE.MeshStandardMaterial({ color: 0xc8283c, roughness: 0.5, emissive: 0x3a0610 }), Math.max(1, nb));
     const og = new Builder(); for (let k = 0; k < 5; k++) { const a = k * 1.3; og.add(cone(0.34, 1.3 + (k % 3) * 0.35, 5), mat(Math.cos(a) * 0.7, 0.2, Math.sin(a) * 0.7, 1, 1, 1, 0.15 * k, a, 0.2), 0xffffff, {}); }
-    this.ores = new THREE.InstancedMesh(og.build(), new THREE.MeshStandardMaterial({ color: 0x4fd1b0, roughness: 0.3, metalness: 0.2, emissive: 0x0c4a3c, flatShading: true }), no + 10);
+    this.ores = new THREE.InstancedMesh(og.build(), new THREE.MeshStandardMaterial({ color: 0x4fd1b0, roughness: 0.3, metalness: 0.2, emissive: 0x0c4a3c, flatShading: true }), no + 6 * MAXL);
     const rg = new Builder(); for (let k = 0; k < 7; k++) { const a = k * 0.9; rg.add(cone(0.07, 1.5 + (k % 3) * 0.4, 4), mat(Math.cos(a) * 0.4, 0.7, Math.sin(a) * 0.4, 1, 1, 1, 0.12 * (k % 3 - 1), a, 0.1), 0xffffff, {}); }
-    this.reeds = new THREE.InstancedMesh(rg.build(), new THREE.MeshStandardMaterial({ color: 0x8cc05a, roughness: 0.8, flatShading: true }), 20); this.reeds.count = 0; this.reeds.frustumCulled = false; this.reeds.castShadow = true; scene.add(this.reeds);
+    this.reeds = new THREE.InstancedMesh(rg.build(), new THREE.MeshStandardMaterial({ color: 0x8cc05a, roughness: 0.8, flatShading: true }), 14 * MAXL); this.reeds.count = 0; this.reeds.frustumCulled = false; this.reeds.castShadow = true; scene.add(this.reeds);
     const gg = new Builder(); for (let k = 0; k < 4; k++) { const a = k * 1.6; gg.add(cone(0.9, 2.6 - (k % 2) * 0.5, 7), mat(Math.cos(a) * 0.9, 0.2, Math.sin(a) * 0.9), 0xffffff, {}); }
-    this.groves = new THREE.InstancedMesh(gg.build(), new THREE.MeshStandardMaterial({ color: 0x3f7f3a, roughness: 0.9, flatShading: true }), 30); this.groves.count = 0; this.groves.frustumCulled = false; this.groves.castShadow = true; scene.add(this.groves);
+    this.groves = new THREE.InstancedMesh(gg.build(), new THREE.MeshStandardMaterial({ color: 0x3f7f3a, roughness: 0.9, flatShading: true }), 10 * MAXL); this.groves.count = 0; this.groves.frustumCulled = false; this.groves.castShadow = true; scene.add(this.groves);
     const d = new THREE.Object3D(); let bi = 0, oi = 0;
     eco.nodes.forEach((n, k) => {
       if (n.kind === 'bus') { d.position.set(n.x, heightAt(n.x, n.z), n.z); d.scale.setScalar(1.15); d.rotation.set(0, k, 0); d.updateMatrix(); this.berries.setMatrixAt(bi, d.matrix); this.berryIdx.set(k, bi++); }
@@ -90,11 +90,23 @@ export class EcoView {
     }
     this.refresh(false);
   }
+  restoreNodes(initial: number) {
+    this.v.sim.eco.nodes.forEach((nd, k) => {
+      if (k >= initial && nd.alive) this.addNode(k);
+      if (k < initial && !nd.alive) this.nodeGone(k, nd);
+    });
+    for (const b of this.v.sim.eco.buildings) if (b.dead) this.collapse.set(b.id, 1);
+  }
   private nodeGone(k: number, n: RNode) {
-    if (n.kind === 'bus') { this.hideProp('bus', n.idx); const i = this.berryIdx.get(k); if (i !== undefined) { this.berries.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); this.berries.instanceMatrix.needsUpdate = true; } }
+    this.growing.delete(k);
+    if (n.kind === 'reed') {
+      const i = this.reedIdx.get(k);
+      if (i !== undefined) { this.reeds.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); this.reeds.instanceMatrix.needsUpdate = true; }
+    }
+    else if (n.kind === 'bus') { this.hideProp('bus', n.idx); const i = this.berryIdx.get(k); if (i !== undefined) { this.berries.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); this.berries.instanceMatrix.needsUpdate = true; } }
     else if (n.kind === 'ore') { const i = this.oreIdx.get(k); if (i !== undefined) { this.ores.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); this.ores.instanceMatrix.needsUpdate = true; } }
     else if (n.kind === 'sapl') { const i = this.groveIdx.get(k); if (i !== undefined) { this.groves.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); this.groves.instanceMatrix.needsUpdate = true; } }
-    else if (n.kind !== 'field' && n.kind !== 'reed' && n.idx >= 0) this.hideProp(n.kind, n.idx);
+    else if (n.kind !== 'field' && n.idx >= 0) this.hideProp(n.kind, n.idx);
   }
   private growing = new Map<number, number>();
   private growGroves(dt: number) {
@@ -111,13 +123,17 @@ export class EcoView {
   private shiftEvent(e: { text?: string; node?: number; bld?: number; unit?: number }) {
     const sk = this.v.sim.skifte; const nm = VARIANT[e.node ?? 0];
     if (e.text === 'warn') sfx.horn(); if (e.text === 'done') { sfx.shift(); this.v.shiftShow(e.node ?? 0); }
-    if (e.text === 'warn') this.toast(`Skifte ${ROMAN[e.bld ?? 0]} nalkas: ${nm}`);
+    if (e.text === 'warn' && sk.revealed(0)) this.toast(`Skifte ${ROMAN[e.bld ?? 0]} nalkas: ${nm}`);
     else if (e.text === 'done') { this.toast(`Skiftet kom: ${nm}. Kartan har ändrats`); }
     else if (e.text === 'follow' && e.unit === 0) this.toast('Du har lärt dig Skiftet');
     void sk;
   }
   private skHud() {
     const sim = this.v.sim, sk = sim.skifte, eco = sim.eco; const btn = $('skbtn'), ban = $('skban'), pop = $('skpop');
+    const science = $('science'), points = sim.research.available(0);
+    science.hidden = !this.v.started || !sk.level[0] || sim.winner >= 0;
+    science.textContent = points ? 'Forskning +' + points : 'Forskning';
+    if (sim.winner >= 0) $('tracks').hidden = true;
     const cost = sk.cost(0); const fmt = (c: number[]) => ['Mat', 'Virke', 'Malm'].map((n, i) => c[i] ? `${c[i]} ${n}` : '').filter(Boolean).join(' + ');
     const lead = sk.level[0] === sk.stage && !sk.pending && sk.stage < MAXL; const fol = sk.level[0] < sk.stage && sk.follow[0] < 0;
     const early = sk.pending && sim.folk[0] !== 1 && sk.pending.team !== 0 && sk.pending.at - sim.tick > 600;
@@ -125,6 +141,10 @@ export class EcoView {
     else if (sk.pending) { const sec = Math.max(0, Math.ceil((sk.pending.at - sim.tick) / 20)); ban.style.display = 'block'; ban.innerHTML = `<b>Skiftet kommer: ${VARIANT[sk.pending.variant]}</b> om ${sec} s<br><small>${sk.pending.variant === 2 ? 'Storm: skogen rycks upp och nya lundar växer.' : sk.pending.variant ? 'Havet drar sig tillbaka. Strandnära byggnader står kvar, ny malm visar sig.' : 'Havet stiger. Byggnader nära stranden rasar, ny vass växer på vattnet.'}</small>`; }
     else if (sk.follow[0] >= 0) { ban.style.display = 'block'; ban.textContent = `Du lär dig Skiftet: ${Math.max(0, Math.ceil((sk.follow[0] - sim.tick) / 20))} s`; }
     else ban.style.display = 'none';
+    if (sk.pending?.variant === 0 && !early) {
+      const risks = eco.buildings.filter(b => !b.dead && b.team === 0 && sk.threatened(0, b.x, b.z));
+      ban.innerHTML += '<br>Hotade byggnader på minikartan · ' + risks.length;
+    }
     if (ban.style.display === 'block') pop.style.display = 'none';
     btn.style.display = sk.level[0] >= MAXL || (!lead && !fol && sk.follow[0] < 0 && !sk.pending) || sim.winner >= 0 ? 'none' : 'inline-block';
     if (lead) { btn.textContent = `Skifte ${ROMAN[sk.stage]}`; btn.title = cost ? fmt(cost) : ''; btn.classList.add('go'); }
@@ -134,15 +154,21 @@ export class EcoView {
     void eco;
   }
   private bindSkifte() {
-    const sim = this.v.sim, pop = $('skpop');
+    const pop = $('skpop');
     $('skbtn').addEventListener('click', () => {
-      const sk = sim.skifte;
+      $('tracks').hidden = true;
+      const sim = this.v.sim, sk = sim.skifte;
       if (sk.level[0] < sk.stage) { sim.command({ type: 'shift', ids: [], kind: 0, team: 0 }); return; }
-      const c = sk.cost(0)!; const ok = [0, 1, 2].every(k => sim.eco.res[k] >= c[k]);
+      const c = sk.cost(0); if (!c) return; const ok = [0, 1, 2].every(k => sim.eco.res[k] >= c[k]);
       const one = (v: number, t: string, d: string) => `<button data-v="${v}" class="${ok ? '' : 'no'}"><b>${t}</b>${d}<br><small>${['Mat', 'Virke', 'Malm'].map((n, i) => c[i] ? c[i] + ' ' + n : '').filter(Boolean).join(' + ')}</small></button>`;
       const storm = sim.folk[0] === 3 ? one(2, 'Storm', 'Havsvandrarnas eget Skifte: en del av skogen rycks upp, nya lundar växer på öppna platser. Havet står still.') : '';
-      pop.innerHTML = one(0, 'Vått', 'Havet stiger. Låga byggnader rasar, bärbuskar och malm i lågland försvinner. Ny vass ger Mat. Nya vägar stängs.') + one(1, 'Torrt', 'Havet sjunker. Nya passager öppnas, ny malm i den torra botten, en del bärbuskar vissnar.') + storm;
+      const risks = sim.eco.buildings.filter(b => !b.dead && b.team === 0 && sk.threatened(0, b.x, b.z));
+      pop.innerHTML = one(0, 'Vått · ' + risks.length + (risks.length === 1 ? ' hotad byggnad' : ' hotade byggnader'), 'Havet stiger. Låga byggnader rasar, bärbuskar och malm i lågland försvinner. Ny vass ger Mat. Nya vägar stängs.') + one(1, 'Torrt', 'Havet sjunker. Nya passager öppnas, ny malm i den torra botten, en del bärbuskar vissnar.') + storm;
       pop.style.display = pop.style.display === 'flex' ? 'none' : 'flex';
+      pop.onmouseleave = () => { this.v.preview = -1; };
+      pop.querySelectorAll('button').forEach(b => {
+        b.onmouseenter = b.onfocus = () => { this.v.preview = Number(b.dataset.v); };
+      });
       pop.querySelectorAll('button').forEach(b => (b as HTMLElement).onclick = () => { if (!ok) { this.toast('För lite resurser'); return; } sim.command({ type: 'shift', ids: [], kind: parseInt((b as HTMLElement).dataset.v!, 10), team: 0 }); pop.style.display = 'none'; });
     });
   }
@@ -170,7 +196,7 @@ export class EcoView {
 
   // --- placering
   startPlace(kind: number) {
-    this.cancelPlace(); const ws = [...this.v.selected].filter(i => this.v.sim.type[i] === 0); if (!ws.length) return;
+    this.v.amoveMode = false; this.cancelPlace(); const ws = [...this.v.selected].filter(i => this.v.sim.type[i] === 0); if (!ws.length) return;
     this.placing = kind; const g = new THREE.Mesh(this.geoFor(kind, 1), new THREE.MeshBasicMaterial({ color: 0x66ff88, transparent: true, opacity: 0.45, depthWrite: false }));
     if (kind === BK.field) g.scale.set(0.62, 1, 0.62);
     g.renderOrder = 6; this.scene.add(g); this.ghost = g; this.v.canvas.style.cursor = 'copy';
@@ -184,7 +210,7 @@ export class EcoView {
   }
   tryPlace(): boolean {
     if (!this.placing) return false;
-    if (!this.ghostPos.ok) { this.toast('Här går det inte att bygga'); return true; }
+    if (!this.ghostPos.ok) { this.toast(this.v.sim.eco.canPlace(this.placing, this.ghostPos.x, this.ghostPos.z, 0) ?? 'Välj en plats på marken'); return true; }
     const ws = [...this.v.selected].filter(i => this.v.sim.type[i] === 0).sort((a, b) => a - b);
     this.v.sim.command({ type: 'build', ids: ws, kind: this.placing, x: this.ghostPos.x, z: this.ghostPos.z });
     if (!this.shiftKeep) this.cancelPlace(); return true;
@@ -192,38 +218,41 @@ export class EcoView {
 
   // --- högerklick
   /** Returnerar true om kommandot togs hand om. */
-  context(px: number, py: number, gx: number, gz: number): boolean {
+  context(px: number, py: number, gx: number, gz: number, append = false): boolean {
     const v = this.v, sim = v.sim; const sel = [...v.selected];
     if (this.placing) { this.cancelPlace(); return true; }
     if (!sel.length && this.selBld >= 0) {
-      const b = sim.eco.buildings[this.selBld]; if (!b || !TRAINS[b.kind]?.length) return true;
+      const b = sim.eco.buildings[this.selBld]; if (!b || !sim.eco.trainable(b).length) return true;
       const nk = this.nodeAt(px, py); sim.command({ type: 'rally', ids: [], bld: b.id, x: gx, z: gz, node: nk }); v.flash(nk >= 0 ? sim.eco.nodes[nk].x : gx, nk >= 0 ? sim.eco.nodes[nk].z : gz); return true;
     }
     const workers = sel.filter(i => sim.type[i] === 0); if (!workers.length) return false;
     const bi = this.buildingAt(px, py);
-    if (bi >= 0) { const b = sim.eco.buildings[bi]; if (b.team === 0 && !b.done) { sim.command({ type: 'assist', ids: workers, bld: bi }); const others = sel.filter(i => sim.type[i] !== 0); if (others.length) sim.command({ type: 'move', ids: others, x: gx, z: gz }); return true; } }
+    if (bi >= 0) { const b = sim.eco.buildings[bi]; if (b.team === 0 && !b.done) { sim.command({ type: 'assist', append, ids: workers, bld: bi }); const others = sel.filter(i => sim.type[i] !== 0); if (others.length) sim.command({ type: 'move', append, ids: others, x: gx, z: gz }); return true; } }
     const nk = this.nodeAt(px, py);
-    if (nk >= 0) { sim.command({ type: 'gather', ids: workers, node: nk }); const n = sim.eco.nodes[nk]; v.flash(n.x, n.z); const others = sel.filter(i => sim.type[i] !== 0); if (others.length) sim.command({ type: 'move', ids: others, x: gx, z: gz }); return true; }
+    if (nk >= 0) { sim.command({ type: 'gather', append, ids: workers, node: nk }); const n = sim.eco.nodes[nk]; v.flash(n.x, n.z); const others = sel.filter(i => sim.type[i] !== 0); if (others.length) sim.command({ type: 'move', append, ids: others, x: gx, z: gz }); return true; }
     return false;
   }
   hover(px: number, py: number) {
     this.mouse.x = px; this.mouse.y = py; const tip = $('tip');
+    if (this.v.amoveMode) { tip.style.display = 'none'; this.v.canvas.style.cursor = 'crosshair'; return; }
     if (this.placing) { tip.style.display = 'none'; return; }
     const k = this.nodeAt(px, py, 24);
     if (k < 0) { tip.style.display = 'none'; this.v.canvas.style.cursor = ''; return; }
     const n = this.v.sim.eco.nodes[k]; const nm = n.kind === 'sapl' ? 'Ny lund' : n.kind === 'reed' ? 'Vass' : n.kind === 'bus' ? 'Bärbuske' : n.kind === 'ore' ? 'Malmåder' : n.kind === 'field' ? 'Åker' : 'Träd';
     tip.style.display = 'block'; tip.style.left = px + 14 + 'px'; tip.style.top = py + 14 + 'px';
     tip.textContent = n.kind === 'field' ? nm : `${nm} · ${n.amt} ${RES[Math.min(2, n.type)]} kvar`;
-    this.v.canvas.style.cursor = [...this.v.selected].some(i => this.v.sim.type[i] === 0) ? 'pointer' : '';
+    const canGather = [...this.v.selected].some(i => this.v.sim.type[i] === 0);
+    if (canGather) tip.textContent += ' · Högerklicka för att samla';
+    this.v.canvas.style.cursor = canGather ? 'pointer' : '';
   }
 
   // --- gränssnitt
   private bindUI() {
     addEventListener('keydown', e => {
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
-      if (e.code === 'Escape') { this.cancelPlace(); }
+      if (!this.v.started || this.v.paused || this.v.sim.winner >= 0) return;
       if (e.code in HOT && [...this.v.selected].some(i => this.v.sim.type[i] === 0)) { const k = HOT[e.code]; if (FOLK_BUILD[k] !== undefined && FOLK_BUILD[k] !== this.v.sim.folk[0]) this.toast('Det är inte ditt folks byggnad'); else this.startPlace(k); }
-      if (e.code === 'KeyT' && this.selBld >= 0) { const b = this.v.sim.eco.buildings[this.selBld]; const t = TRAINS[b.kind]?.[0]; if (t !== undefined) this.v.sim.command({ type: 'train', ids: [], bld: b.id, utype: t }); }
+      if (e.code === 'KeyT' && this.selBld >= 0) { const b = this.v.sim.eco.buildings[this.selBld]; const t = this.v.sim.eco.trainable(b)[0]; if (t !== undefined) this.v.sim.command({ type: 'train', ids: [], bld: b.id, utype: t }); }
       if (e.code === 'Period') this.selectIdle();
       if (e.code === 'Comma') this.selectSoldiers(true);
       if (e.code === 'Slash' || e.code === 'Minus' || e.code === 'NumpadSubtract') this.selectSoldiers(false);
@@ -271,6 +300,7 @@ export class EcoView {
     this.skHud(); const idl = $('idle'); idl.innerHTML = `Lediga arbetare ${idle} <kbd>.</kbd>`; idl.classList.toggle('on', idle > 0);
     const is = this.soldiers(true).length, as = this.soldiers(false).length; const se = $('idlesol'); se.innerHTML = `Lediga soldater ${is} <kbd>,</kbd>`; se.classList.toggle('on', is > 0); $('allsol').innerHTML = `Alla soldater ${as} <kbd>-</kbd>`;
     if (this.v.selected.size && this.selBld >= 0) this.selBld = -1;
+    if (eco.buildings[this.selBld]?.dead) this.selBld = -1;
     const b = this.selBld >= 0 ? eco.buildings[this.selBld] : null;
     const hasW = [...this.v.selected].some(i => sim.type[i] === 0);
     const vl = sim.villages, sv = this.selVillage >= 0 ? vl.list[this.selVillage] : null;
@@ -279,7 +309,7 @@ export class EcoView {
     const el = $('selpanel');
     if (sv && !b) {
       const mine = sv.owner === 0, theirs = sv.owner === 1;
-      el.innerHTML = `<div class="tot">${sv.name} (by)</div><div class="bar"><i style="width:${sv.trust | 0}%"></i></div><div class="sub">Trohet ${sv.trust | 0} %. ${mine ? 'Du försörjer byn: 20 Mat per minut.' : theirs ? 'Datorn försörjer byn. Plundra den med soldater för att skaka trohet.' : 'Ingen försörjer byn.'} Förbundsseger: håll tre byar över 50 % i fem minuter.</div><div class="btns"><button data-a="feed" data-n="${this.selVillage}" ${mine || eco.res[0] >= 60 ? '' : 'class="no"'}>${mine ? 'Släpp byn' : 'Försörj byn <small>60 Mat + 20 Mat/min</small>'}</button></div>`; return;
+      el.innerHTML = `<div class="tot">${sv.name} (by)</div><div class="bar"><i style="width:${sv.trust | 0}%"></i></div><div class="sub">Trohet ${sv.trust | 0} %. ${mine ? 'Du försörjer byn: 20 Mat per minut.' : theirs ? 'Datorn försörjer byn. Plundra den med soldater för att skaka trohet.' : 'Ingen försörjer byn.'} Förbundsseger: håll tre byar med minst 50 % trohet i fem minuter.</div><div class="btns"><button data-a="feed" data-n="${this.selVillage}" ${mine || eco.res[0] >= 60 ? '' : 'class="no"'}>${mine ? 'Släpp byn' : 'Försörj byn <small>60 Mat + 20 Mat/min</small>'}</button></div>`; return;
     }
     if (b) {
       let h = `<div class="tot">${BNAME[b.kind]}${b.team ? ' (fiende)' : ''}</div>`;
@@ -287,10 +317,10 @@ export class EcoView {
       else {
         const opts = this.v.sim.eco.trainable(b);
         if (opts.length) {
-          h += '<div class="btns">'; for (const u of opts) { const ok = this.canAfford(UCOST[u]); h += `<button data-a="train" data-n="${u}" ${ok ? '' : 'class="no"'}>${UNAME[u]}<small>${costTxt(UCOST[u])} · ${UTIME[u] / 20} s</small></button>`; } h += '</div>';
+          h += '<div class="btns">'; for (const u of opts) { const locked = u === 3 && !sim.skifte.level[0]; const ok = !locked && this.canAfford(UCOST[u]); h += `<button data-a="train" data-n="${u}" ${ok ? '' : 'class="no"'}>${UNAME[u]}<small>${locked ? 'Kräver Skifte I' : costTxt(UCOST[u]) + ' · ' + (UTIME[u] / 20) + ' s'}</small></button>`; } h += '</div>';
           if (b.queue.length) { h += '<div class="chips">'; b.queue.forEach((u, i) => { h += `<span class="chip" data-a="cancel" data-n="${i}" title="Avbryt">${UNAME[u]}${i === 0 ? ' ' + Math.ceil(b.timer / 20) + ' s' : ''} ✕</span>`; }); h += '</div>'; }
           h += '<div class="sub">Högerklicka för att välja samlingsplats. T tränar första enheten.</div>';
-        } else if (b.kind === BK.house) h += '<div class="sub">Ger +8 i folkgräns.</div>'; else if (b.kind === BK.store) h += '<div class="sub">Arbetare lämnar virke och malm här.</div>'; else if (b.kind === BK.field) h += '<div class="sub">Högst 5 arbetare, tar aldrig slut.</div>';
+        } else if (b.kind === BK.house) h += '<div class="sub">Ger +'+ (8 + 2 * sim.research.levels[0][1]) +' i folkgräns.</div>'; else if (b.kind === BK.store) h += '<div class="sub">Arbetare lämnar virke och malm här.</div>'; else if (b.kind === BK.field) h += '<div class="sub">Högst 5 arbetare, tar aldrig slut.</div>';
         else if (b.kind === BK.tower) h += '<div class="sub">Skjuter mot fiender inom 12 meter.</div>';
       }
       if (b.done) h += this.folkExtra(b);
@@ -301,7 +331,7 @@ export class EcoView {
   private _rb = '';
   private folkExtra(b: { kind: number; team: number }): string {
     let h = '';
-    if (b.kind === BK.camp && b.team === 0) h += '<div class="btns"><button data-a="pack">Packa lägret <small>50 Virke tillbaka</small></button></div><div class="sub">+6 i folkgräns, arbetare lämnar här. Packa och bygg om där du behöver.</div>';
+    if (b.kind === BK.camp && b.team === 0) h += '<div class="btns"><button data-a="pack">Packa lägret <small>50 Virke tillbaka</small></button></div><div class="sub">+4 i folkgräns, arbetare lämnar här. Packa och bygg om där du behöver.</div>';
     if (b.kind === BK.market && b.team === 0) { h += '<div class="sub">Växla 100 mot 75 (25 % förlust). Hyrlingar kostar Malm och försvinner efter 5 min.</div><div class="btns">'; for (let f = 0; f < 3; f++) for (let t = 0; t < 3; t++) if (f !== t) h += `<button data-a="trade" data-n="${f * 3 + t}" ${this.v.sim.eco.res[f] >= 100 ? '' : 'class="no"'}>100 ${RES[f]} \u2192 75 ${RES[t]}</button>`; h += '</div>'; }
     return h;
   }

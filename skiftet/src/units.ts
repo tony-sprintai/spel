@@ -324,7 +324,7 @@ export class Crowd {
   private d = new THREE.Object3D();
   constructor(scene: THREE.Scene, cap = 520) {
     this.meshes = {} as any;
-    for (const t of UNIT_TYPES) this.meshes[t] = new UnitMesh(t, t === 'chief' ? 40 : t === 'worker' || t === 'holder' || t === 'slinger' || t === 'runner' ? cap : 160, scene);
+    for (const t of UNIT_TYPES) this.meshes[t] = new UnitMesh(t, t === 'chief' ? 40 : t === 'worker' || t === 'holder' || t === 'slinger' || t === 'runner' ? cap : Math.max(320, cap), scene);
   }
   add(a: Omit<Agent, 'slot' | 'ri' | 'timer' | 'scale' | 'seed'> & Partial<Agent>) {
     const um = this.meshes[a.type]; if (um.n >= um.cap) return null;
@@ -334,6 +334,20 @@ export class Crowd {
     const c = teamRGB[ag.team]; um.tcol.setXYZ(ag.slot, c.r, c.g, c.b);
     um.mesh.count = um.n; um.xray.count = um.n; um.tcol.needsUpdate = true;
     return ag;
+  }
+  release(a: Agent) {
+    const index = this.agents.indexOf(a);
+    if (index < 0) return;
+    this.agents.splice(index, 1);
+    const um = this.meshes[a.type], last = --um.n;
+    if (a.slot !== last) {
+      const moved = this.agents.find(other => other.type === a.type && other.slot === last)!;
+      moved.slot = a.slot;
+      um.tcol.copyAt(a.slot, um.tcol, last);
+      um.anim.copyAt(a.slot, um.anim, last);
+      um.tcol.needsUpdate = true;
+    }
+    um.mesh.count = um.xray.count = um.n;
   }
   update(dt: number) {
     for (const a of this.agents) {

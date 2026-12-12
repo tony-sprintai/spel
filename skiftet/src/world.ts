@@ -105,8 +105,9 @@ export const FOOT: { id: string; hw: number; hd: number; cz: number; r?: number 
   { id: 'store', hw: 4.4, hd: 3.3, cz: 0 }, { id: 'barracks', hw: 6.3, hd: 3.5, cz: -0.8 },
   { id: 'tower', hw: 0, hd: 0, cz: 0, r: 2.9 },
 ];
-export function footprintBlocked(x: number, z: number, margin = 0): boolean {
+export function footprintBlocked(x: number, z: number, margin = 0, only?: string): boolean {
   for (const f of FOOT) {
+    if (only && f.id !== only) continue;
     const p = place(f.id); const dx = x - p.x, dz = z - p.z;
     if (f.r) { if (Math.hypot(dx, dz) < f.r + margin) return true; continue; }
     const c = Math.cos(p.rot), s = Math.sin(p.rot);
