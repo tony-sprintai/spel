@@ -12,6 +12,7 @@ import { Atmosphere } from './sky';
 import { buildProps, buildAO, treePositions } from './props';
 import { buildAll, buildingUniforms, ship } from './buildings';
 import { buildingMaterial } from './buildings';
+import { measure } from './measure';
 import { Crowd, Agent } from './units';
 import { buildFx, fxUniforms, Gulls } from './fx';
 import { RtsCamera } from './camera';
@@ -47,7 +48,8 @@ const aoList = [...propsRes.ao];
 for (const id of ['hearth', 'house1', 'house2', 'house3', 'house4', 'house5', 'store', 'barracks', 'tower']) { const p = place(id); const r = id === 'hearth' ? 8.5 : id === 'barracks' ? 7 : id === 'store' ? 5.5 : id === 'tower' ? 3.6 : 3.4; aoList.push({ x: p.x, z: p.z, r, a: 0.5 }); }
 scene.add(buildAO(aoList));
 const fxList = buildFx(scene);
-const gulls = { update(_t: number) { /* måsarna parkerade i M0 */ } }; void Gulls;
+const gulls = new Gulls(scene, 12);
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 // skepp
 const matA = buildingMaterial('A');
@@ -173,11 +175,13 @@ function frame() {
   const shift = view.sim.skifte, warning = shift.pending;
   const wet = warning?.variant === 0 && shift.revealed(0);
   shared.tide.value.set(seaV, wet ? Math.max(0, 1 - (warning.at - view.sim.tick) / 1200) : 0);
+  measureFrame?.(dtRaw);
   rc.update(dt, shared.time.value);
   crowd.update(dt);
-  view.update(dt, rc.dist);
+  if (!measureFrame) view.update(dt, rc.dist);
   const t = shared.time.value;
-  gulls.update(t);
+  gulls.mesh.visible = qual !== 'low' && !reduceMotion.matches;
+  if (gulls.mesh.visible) gulls.update(t + shared.tide.value.y * 6);
   // skepp guppar
   moored.position.y = seaV + 0.3 + Math.sin(t * 1.1) * 0.06; moored.rotation.z = Math.sin(t * 0.9) * 0.025; moored.rotation.x = Math.sin(t * 0.7 + 1) * 0.02;
   const sa = t * 0.012; const sx = -66 + Math.cos(sa) * 12, sz = Math.sin(sa) * 44; sailing.position.set(sx, seaV + 0.3 + Math.sin(t * 1.3) * 0.07, sz);
@@ -227,7 +231,13 @@ const qp = qs.get('q');
 if (qp === 'low' || qp === 'med' || qp === 'high') { auto = false; setQuality(qp); } else { auto = true; setQuality('med'); }
 setHour(startHour);
 resize();
-rc.introOn = qs.get('intro') !== '0';
+rc.introOn = !reduceMotion.matches && qs.get('intro') !== '0';
+let measureFrame: ReturnType<typeof measure> | undefined;
+if (qs.get('measure') === '1' && !['start','load','stress'].some(k => qs.has(k))) {
+  auto = false; $('menu').style.display = 'none';
+  view.fogV.on = false; view.fogV.update();
+  measureFrame = measure(crowd, rc, setQuality);
+}
 if (qs.get('start') && campQ >= 0 && MISSIONS[campQ]) view.startMission(campQ, !qs.get('nobrief'));
 else if (qs.get('start')) { if (qs.get('league')) view.enableLeague(); view.start(parseInt(qs.get('ai') ?? '1', 10), parseInt(qs.get('p') ?? '0', 10), parseInt(qs.get('f') ?? '0', 10), parseInt(qs.get('of') ?? '-1', 10)); }
 document.querySelectorAll('#menu [data-lv]').forEach(b => (b as HTMLElement).onclick = () => { if (($('leaguechk') as HTMLInputElement).checked) view.enableLeague(); view.start(parseInt((b as HTMLElement).dataset.lv!, 10), parseInt(($('persona') as HTMLSelectElement).value, 10), parseInt(($('folk') as HTMLSelectElement).value, 10)); });

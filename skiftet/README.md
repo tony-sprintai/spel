@@ -14,9 +14,23 @@ Välj **Lär dig spela** för första kampanjuppdraget. Knappen **Visa på karta
 - Förhandsgranska Vått och Torrt med pekaren. Minikartan visar förändrad strandlinje och röda ringar runt egna byggnader som riskerar att rasa. Varje inlärt Skifte ger ett permanent forskningsval. Varje inriktning har två steg.
 - Förbundsseger kräver minst tre byar med minst 50 procent trohet i fem minuter i sträck. Att försörja en by kostar 60 mat och sedan 20 mat per minut.
 
-## Spara och ladda
+## Kustkampanjen · Den sista färjan
+
+Öppna **Den sista färjan** från huvudmenyn eller lägg till `?coast=1` i adressen. Läget har egen ekonomi, karta och egna folkförmågor. Styr hela byns arbete och investeringar. Den vanliga arméstyrningen finns kvar i grundspelet.
+
+- Första gången kan du börja med en kaj och låta datorn bygga den andra. Vid 1:30 erbjuder Fyrön hjälp. Ge löftet och leverera maten före floden för att få virke eller en kaj. Flytta lagret eller skydda det på plats.
+- Håll mellanslag för att se var vattnet når. Prognosen för mat och väg bygger på nästa minut utan nya spelarorder. Dra kartan med musen, zooma med hjulet och dubbelklicka för att återställa. P pausar. Hastigheten kan ändras upp till 30×.
+- Salthamn styrs med 1–9, 0, Q och W i knapparnas ordning. Klicka i valfri mänsklig spelares panel. I samarbete och duell delar spelarna dator. Duellen har symmetriska folk och inga avtal.
+- Tre kapitel delar förtroende och startmat genom lokalt sparade kapitelresultat. Kustläget sparar inga pågående partier på disk. Efter en match kan du spela om från en minut före varje flod tills du lämnar resultatet.
+- Veckans kust byts måndag 00:00 UTC. Poängen är båda byarnas summa minus två per sekund utan led efter första floden. Enbart segrar från start räknas till det lokala rekordet.
+
+## Spara och ladda i grundspelet
 
 Manuell sparning och autosparning var 30:e spelsekund har varsin plats i webbläsaren på aktuell adress. Ett nytt parti kan ersätta senaste autosparningen. Gamla kommandologgar i format 4 ligger kvar separat och kan öppnas med föregående version. Format 5 lagrar simuleringens tillstånd, inklusive datorns beslut och väntande order.
+
+## Grafikkontroll
+
+Öppna `index.html?measure=1&seed=7` för att jämföra samma kamerabana med 150 och 400 animerade figurer i grundspelet. Varje kvalitetsnivå har 1,5 sekunders uppvärmning och fyra sekunders mätning. Siffrorna gäller bildintervall med pausad simulering och utan siktdimma. Testa även en verklig match med M.
 
 ## Utveckling
 

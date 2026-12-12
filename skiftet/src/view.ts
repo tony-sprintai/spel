@@ -449,11 +449,36 @@ export class SimView {
     const k = S / (2 * R); g.imageSmoothingEnabled = false; g.drawImage(this.shiftCv!, (gr.ox + R) * k, (gr.oz + R) * k, n * k, n * k);
     if (this.shiftPulse > 0 && sk.changed.length) { let cx = 0, cz = 0; for (const p of sk.changed) { cx += p.x; cz += p.z; } cx /= sk.changed.length; cz /= sk.changed.length; const t = this.shiftPulse; g.strokeStyle = `rgba(255,230,140,${Math.min(1, t / 3)})`; g.lineWidth = 2; g.beginPath(); g.arc((cx / R / 2 + 0.5) * S, (cz / R / 2 + 0.5) * S, 8 + (10 - t) * 3, 0, 6.3); g.stroke(); this.shiftPulse = Math.max(0, t - 1 / 60); }
   }
-  /** Skiftet slår igenom: kameran flyger dit kartan ändrades och skärmen skiftar färg en stund. */
+  /** Markera händelsen utan att flytta spelarens kamera. */
   shiftShow(variant: number) {
-    const sk = this.sim.skifte; this.shiftPulse = 10;
-    const fl = $('skflash'); fl.style.background = variant ? 'radial-gradient(#ffd27a55,#d98a2a22)' : 'radial-gradient(#6ab8ff55,#1f5fb022)'; fl.style.opacity = '1'; setTimeout(() => { fl.style.opacity = '0'; }, 2600);
-    if (sk.changed.length) { let best = sk.changed[0], bd = 1e9; const hx = this.sim.eco.buildings[0].x, hz = this.sim.eco.buildings[0].z; for (const p of sk.changed) { const d = Math.hypot(p.x - hx, p.z - hz); if (d < bd) { bd = d; best = p; } } this.rc.moveTo(best.x, best.z); this.rc.dist = Math.max(this.rc.dist, 60); (this.rc as any).tDist = Math.max((this.rc as any).tDist, 60); }
+    this.shiftPulse = 10;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const fl = $('skflash');
+    fl.style.background = variant ? 'radial-gradient(#ffd27a55,#d98a2a22)' : 'radial-gradient(#6ab8ff55,#1f5fb022)';
+    fl.style.opacity = '1';
+    setTimeout(() => { fl.style.opacity = '0'; }, 2600);
+  }
+  private projected?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private projectForecast(delta: Int8Array, variant: number) {
+    const { grid: g, skifte } = this.sim;
+    if (!this.projected) {
+      this.projected = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
+        transparent: true, opacity: .48, depthWrite: false, side: THREE.DoubleSide
+      }));
+      this.scene.add(this.projected);
+    }
+    const verts: number[] = [];
+    delta.forEach((v, k) => {
+      if (!v) return;
+      const x = g.ox + k % g.n, z = g.oz + Math.floor(k / g.n);
+      for (const [dx,dz] of [[0,0],[0,1],[1,1],[1,1],[1,0],[0,0]]) {
+        verts.push(x+dx, Math.max(heightAt(x+dx,z+dz), skifte.sea) + .18, z+dz);
+      }
+    });
+    this.projected.geometry.dispose();
+    this.projected.geometry = new THREE.BufferGeometry();
+    this.projected.geometry.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
+    this.projected.material.color.setHex(variant ? 0xffc457 : 0x30ddff);
   }
   private forecastKey = '';
   private forecastCanvas = document.createElement('canvas');
@@ -465,15 +490,18 @@ export class SimView {
     if (site && !s.fog.at(0, site.x, site.z)) {
       ctx.strokeStyle = '#ff9274'; ctx.lineWidth = 2; ctx.strokeRect(u(site.x) - 4, u(site.z) - 4, 8, 8);
     }
+    if (this.projected) this.projected.visible = variant === 0 || variant === 1;
     if (variant !== 0 && variant !== 1) return;
-    const key = sk.stage + '/' + variant, g = s.grid;
+    const key = sk.stage + '/' + sk.sea + '/' + variant, g = s.grid;
     if (key !== this.forecastKey) {
       this.forecastKey = key;
       const canvas = this.forecastCanvas;
       canvas.width = canvas.height = g.n;
       const c = canvas.getContext('2d')!;
       c.fillStyle = variant === 0 ? '#3ccfffcc' : '#f7d06bd9';
-      sk.forecast(variant).forEach((value, k) => { if (value) c.fillRect(k % g.n, Math.floor(k / g.n), 1, 1); });
+      const delta = sk.forecast(variant);
+      this.projectForecast(delta, variant);
+      delta.forEach((value, k) => { if (value) c.fillRect(k % g.n, Math.floor(k / g.n), 1, 1); });
     }
     ctx.drawImage(this.forecastCanvas, u(g.ox), u(g.oz), g.n * scale, g.n * scale);
     ctx.strokeStyle = '#ff563f'; ctx.lineWidth = 2;

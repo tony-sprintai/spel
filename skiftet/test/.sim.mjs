@@ -2466,7 +2466,7 @@ var Sim = class {
     const hit = this.flows.get(cell);
     if (hit) return hit;
     const g = this.grid, n = g.n, N = n * n, INF = 1073741823;
-    const cost = new Int32Array(N).fill(INF);
+    const cost2 = new Int32Array(N).fill(INF);
     const heap = new Int32Array(N * 3);
     let hs = 0;
     const push = (k) => {
@@ -2498,12 +2498,12 @@ var Sim = class {
       }
       return top;
     };
-    cost[cell] = 0;
+    cost2[cell] = 0;
     push(cell);
     while (hs > 0) {
       const k = pop();
       const idx = k & 65535, c = k >>> 16;
-      if (c > cost[idx]) continue;
+      if (c > cost2[idx]) continue;
       const i = idx % n, j = idx / n | 0;
       for (let d = 0; d < 8; d++) {
         const a = i + DX[d], b = j + DZ[d];
@@ -2514,33 +2514,33 @@ var Sim = class {
           if (g.blocked[j * n + a] || g.blocked[b * n + i]) continue;
         }
         const nc = c + DC[d] + (this.near[ni] ? 5 : 0);
-        if (nc < cost[ni]) {
-          cost[ni] = nc;
+        if (nc < cost2[ni]) {
+          cost2[ni] = nc;
           push(nc << 16 | ni);
         }
       }
     }
     const dir = new Uint8Array(N).fill(255);
     for (let idx = 0; idx < N; idx++) {
-      if (cost[idx] >= INF || idx === cell) continue;
+      if (cost2[idx] >= INF || idx === cell) continue;
       const i = idx % n, j = idx / n | 0;
       let best = INF, bd = 255;
       for (let d = 0; d < 8; d++) {
         const a = i + DX[d], b = j + DZ[d];
         if (a < 0 || b < 0 || a >= n || b >= n) continue;
         const ni = b * n + a;
-        if (cost[ni] >= INF || g.blocked[ni]) continue;
+        if (cost2[ni] >= INF || g.blocked[ni]) continue;
         if (d & 1) {
           if (g.blocked[j * n + a] || g.blocked[b * n + i]) continue;
         }
-        if (cost[ni] < best) {
-          best = cost[ni];
+        if (cost2[ni] < best) {
+          best = cost2[ni];
           bd = d;
         }
       }
       dir[idx] = bd;
     }
-    const f = { dir, cost, key: cell };
+    const f = { dir, cost: cost2, key: cell };
     this.flows.set(cell, f);
     this.flowOrder.push(cell);
     this.stats.flowBuilds++;
@@ -3058,6 +3058,350 @@ function restore(grid, raw) {
   if (s.hash() !== d.hash) throw new Error("Sparfilens tillst\xE5nd st\xE4mmer inte");
   return s;
 }
+
+// src/sim/coast.ts
+var chapters = ["Den sista f\xE4rjan", "Saltets pris", "Barnen vid sundet"];
+var settlements = ["Salthamn", "H\xF6jden"];
+var projects = [
+  { title: "Kaj", cost: 65, duration: 32, tip: "En kaj p\xE5 varje sida \xF6ppnar f\xE4rjan n\xE4r v\xE4gen bryts." },
+  { title: "Fiskeb\xE5t", cost: 42, duration: 25, tip: "Kr\xE4ver kaj. Ger 3 extra mat var tionde sekund." },
+  {
+    title: "Vall",
+    cost: 145,
+    duration: 55,
+    tip: "Skyddar b\xE5da sidors v\xE4g vid normalt h\xF6gvatten. Skyddar ditt lager."
+  },
+  { title: "H\xF6gbro", cost: 195, duration: 80, tip: "T\xE5l alla floder. B\xE5da byarna f\xE5r fri passage." },
+  {
+    title: "Kanal",
+    cost: 70,
+    duration: 35,
+    tip: "Med kaj kan du trafikera andra stranden utan en andra kaj. Ger 2 extra mat per fiske."
+  },
+  {
+    title: "P\xE5lhus",
+    cost: 55,
+    duration: 30,
+    tip: "R\xE4ddar lagret och ger 3 mat fr\xE5n odling i br\xE4ckt vatten var tionde sekund vid flod."
+  },
+  {
+    title: "Flytta lager",
+    cost: 40,
+    duration: 25,
+    tip: "Skyddar maten och r\xE4ddar familjerna. Sk\xF6rden stannar under flytten."
+  }
+];
+var jobs = ["Mat", "Virke", "Handel"];
+var folkSkill = [
+  "Vall \u221240 virke",
+  "Flytt f\xF6r 10 virke p\xE5 10 s",
+  "Kaj \u221225 virke",
+  "P\xE5lhus \u221230 virke"
+];
+var actions = [...jobs, ...projects.map((p) => p.title), "Ge l\xF6fte", "Leverera"];
+var duration = 600;
+function weekId(date = /* @__PURE__ */ new Date()) {
+  return Math.floor((date.getTime() - Date.UTC(2026, 0, 5)) / 6048e5);
+}
+function town(folk, reputation, saved) {
+  return {
+    folk,
+    food: saved ? 95 : 65,
+    wood: 72,
+    people: 30,
+    focus: 0,
+    trust: reputation,
+    done: projects.map(() => false),
+    work: -1,
+    ready: 0,
+    promise: 0,
+    lost: false,
+    deliveries: 0,
+    exports: 0,
+    bonus: 0,
+    hunger: 0,
+    previous: saved
+  };
+}
+function createCoast(mode, chapter = 0, folk = 0, memory, week = weekId()) {
+  const weekly = mode === "weekly";
+  if (weekly) {
+    chapter = 0;
+    folk = (week % 4 + 4) % 4;
+    memory = void 0;
+  }
+  const seed = weekly ? Math.abs(week * 7919 + 17) : 73;
+  const tideAt = weekly ? 300 + seed % 61 : [360, 300, 240][chapter];
+  const towns = [0, 1].map(
+    (i) => town(mode === "duel" ? folk : (folk + 2 * i) % 4, memory?.trust[i] ?? 50, !!memory?.saved[i])
+  );
+  return {
+    v: 1,
+    mode,
+    seed,
+    chapter,
+    week,
+    towns,
+    sec: 0,
+    tideAt,
+    tide: 0,
+    previousRoute: memory?.route ?? "",
+    freight: [],
+    log: [],
+    interrupted: 0,
+    rescued: 0,
+    restored: -1,
+    connected: 0,
+    broken: 0,
+    surge: false,
+    end: "",
+    winner: -1,
+    nextShipment: 20,
+    lostStores: 0
+  };
+}
+function cost(t, k) {
+  const special = [2, 6, 0, 5][t.folk];
+  const discount = k === special ? [40, 30, 25, 30][t.folk] : 0;
+  return Math.max(5, projects[k].cost - discount + (t.trust < 40 ? 15 : t.trust >= 75 ? -10 : 0));
+}
+function buildTime(t, k) {
+  return k === 6 && t.folk === 1 ? 10 : projects[k].duration;
+}
+function route(s) {
+  if (s.towns.some((t) => t.done[3])) return "H\xF6gbro";
+  if (!s.tide) return "Landv\xE4g";
+  if (s.tide === 1 && s.towns.some((t) => t.done[2])) return "Vallv\xE4g";
+  if (s.towns.some((t) => t.done[4] && t.done[0])) return "Kanal";
+  if (s.towns.every((t) => t.done[0])) return "F\xE4rja";
+  return "";
+}
+function protectedStore(t) {
+  return t.done[2] || t.done[5] || t.done[6];
+}
+function note(s, text) {
+  s.log.push({
+    at: s.sec,
+    text,
+    route: route(s),
+    people: s.towns[0].people + s.towns[1].people,
+    food: s.towns[0].food + s.towns[1].food,
+    tide: s.tide
+  });
+}
+function request(s, i) {
+  const t = s.towns[i];
+  const amount = (i ? 45 : 35) + (t.trust < 40 ? 10 : 0);
+  const reward = i ? "70 virke" : t.done[0] || t.work === 0 ? "65 virke" : "en f\xE4rdig kaj";
+  return { amount, resource: i ? "virke" : "mat", reward, name: i ? "Skogsby" : "Fyr\xF6n" };
+}
+function reason(s, side, action) {
+  const t = s.towns[side];
+  if (!t || !Number.isInteger(action) || !actions[action] || s.end) return "Ogiltigt val";
+  if (action < 3) return "";
+  if (action === 10) {
+    if (s.mode === "duel") return "Inga avtal i duell";
+    if (t.promise) return "L\xF6ftet \xE4r redan behandlat";
+    if (s.sec < 90 || s.sec >= s.tideAt) return "Erbjudandet g\xE4ller fr\xE5n 1:30 till f\xF6rsta floden";
+    return "";
+  }
+  if (action === 11) {
+    if (t.promise !== 1) return "Ge f\xF6rst ett l\xF6fte";
+    if ((side ? t.wood : t.food) < request(s, side).amount) return "Otillr\xE4ckligt f\xF6rr\xE5d";
+    return "";
+  }
+  const k = action - 3;
+  if (t.done[k]) return "F\xE4rdig";
+  if (k === 3 && s.towns.some((o) => o.done[3] || o.work === 3)) return "H\xF6gbron \xE4r gemensam";
+  if (t.work >= 0) return "Byggarna \xE4r upptagna";
+  if ((k === 1 || k === 4) && !t.done[0]) return "Bygg en kaj f\xF6rst";
+  if (k === 6 && t.lost) return "Lagret \xE4r f\xF6rst\xF6rt";
+  if (t.wood < cost(t, k)) return "Mer virke beh\xF6vs";
+  return "";
+}
+function act(s, side, action) {
+  if (reason(s, side, action)) return false;
+  const t = s.towns[side], n = settlements[side];
+  if (action < 3) {
+    t.focus = action;
+    return true;
+  }
+  if (action === 10) {
+    t.promise = 1;
+    note(s, n + " lovade att hj\xE4lpa " + request(s, side).name);
+  } else if (action === 11) {
+    const req = request(s, side);
+    if (side) {
+      t.wood -= req.amount;
+      t.wood += 70;
+    } else {
+      t.food -= req.amount;
+      if (t.done[0] || t.work === 0) t.wood += 65;
+      else t.done[0] = true;
+    }
+    t.promise = 2;
+    t.trust = Math.min(100, t.trust + 30);
+    note(s, req.name + " tackade " + n + " \xB7 f\xF6rtroende +30");
+  } else {
+    const k = action - 3;
+    t.wood -= cost(t, k);
+    t.work = k;
+    t.ready = s.sec + buildTime(t, k);
+  }
+  return true;
+}
+function score(s, side) {
+  const t = s.towns[side];
+  return t.people * 10 + t.exports * 8 + t.deliveries * 4 + t.trust + Math.min(100, t.food) + t.bonus;
+}
+function memoryOf(s) {
+  return {
+    trust: s.towns.map((t) => t.trust),
+    saved: s.towns.map((t) => !t.lost),
+    route: route(s),
+    chapter: s.chapter,
+    folk: s.towns[0].folk
+  };
+}
+function partner(s) {
+  const t = s.towns[1];
+  if (s.sec >= 90 && s.sec < s.tideAt && t.wood >= 45 && !t.promise) {
+    act(s, 1, 10);
+    act(s, 1, 11);
+  }
+  if (t.work < 0) {
+    if (!t.done[0]) act(s, 1, 3);
+    else if (!t.done[6] && !t.lost) act(s, 1, 9);
+    else if (!t.done[1]) act(s, 1, 4);
+  }
+  t.focus = t.food < (s.tide ? 72 : 48) ? 0 : t.wood < 70 ? 1 : 2;
+}
+function flood(s, tide) {
+  s.tide = tide;
+  const crossing = route(s);
+  for (const cargo of s.freight) cargo.route = crossing;
+  if (!tide) {
+    note(s, "Vattnet drar sig tillbaka");
+    return;
+  }
+  for (const [i, t] of s.towns.entries()) {
+    if (t.promise === 1) {
+      t.promise = 3;
+      t.trust = Math.max(0, t.trust - 30);
+      note(s, settlements[i] + " br\xF6t sitt l\xF6fte \xB7 f\xF6rtroende \u221230");
+    }
+    if (!protectedStore(t) && !t.lost) {
+      t.lost = true;
+      t.food = Math.floor(t.food / 2);
+      t.people -= Math.min(5, t.people);
+      s.lostStores++;
+      note(s, settlements[i] + " f\xF6rlorade lagret och halva maten");
+    }
+  }
+  if (!crossing) {
+    s.interrupted += s.freight.length;
+    s.freight = [];
+  }
+  note(s, (tide === 2 ? "Stormflod" : "Flod") + " \xB7 " + (crossing || "leden \xE4r bruten"));
+}
+function supplies(s, t) {
+  if (t.people <= 0) return;
+  const harvest = t.work === 6 ? 0 : t.focus === 0 ? 10 : t.focus === 1 ? 1 : 4;
+  const fish = t.done[1] ? t.done[4] ? 5 : 3 : 0;
+  t.food += harvest + fish + (s.tide && t.done[5] ? 3 : 0) - 6 - (s.chapter === 1 ? 1 : 0) - (s.tide ? s.tide === 2 ? 6 : 3 : 0);
+  t.wood += t.focus === 1 ? 8 : t.focus === 0 ? 1 : 3;
+  if (t.food < 0) {
+    t.hunger++;
+    t.people = Math.max(0, t.people - 2);
+    t.food = 0;
+  }
+}
+function maxLoss(s) {
+  return s.mode === "weekly" || s.chapter > 0 ? 0 : 1;
+}
+function nextFlood(s) {
+  if (s.sec < s.tideAt) return s.tideAt;
+  return (s.chapter === 2 || s.mode === "weekly") && s.sec < 540 ? 540 : 0;
+}
+function outlook(s) {
+  const end = Math.min(duration, s.sec + 60);
+  const copy2 = structuredClone(s);
+  while (copy2.sec < end && !copy2.end) stepCoast(copy2);
+  return { route: route(copy2), shortages: copy2.towns.map((t, i) => t.hunger > s.towns[i].hunger) };
+}
+function stepCoast(s) {
+  if (s.end) return;
+  const sec = ++s.sec;
+  if ((s.mode === "solo" || s.mode === "weekly") && sec % 5 === 0) partner(s);
+  s.towns.forEach((t, i) => {
+    if (t.work >= 0 && sec >= t.ready) {
+      t.done[t.work] = true;
+      note(s, settlements[i] + " \xB7 " + projects[t.work].title + " klar");
+      t.work = -1;
+    }
+  });
+  if (sec === 90 && s.mode !== "duel") note(s, "Fyr\xF6n och Skogsby ber om hj\xE4lp");
+  if (sec === s.tideAt - 60) note(s, "Fyren varnar \xB7 en minut kvar");
+  if (sec === s.tideAt) flood(s, 1);
+  if (s.chapter === 2 || s.mode === "weekly") {
+    if (sec === 420) flood(s, 0);
+    if (sec === 480) {
+      s.surge = true;
+      note(s, "Stormflod om en minut \xB7 vallen r\xE4cker inte");
+    }
+    if (sec === 540) flood(s, 2);
+  }
+  if (sec % 10 === 0) for (const t of s.towns) supplies(s, t);
+  const road = route(s);
+  if (road) for (const cargo of s.freight) cargo.route = road;
+  if (sec >= s.tideAt) {
+    if (road) {
+      s.connected++;
+      if (s.restored < 0) {
+        s.restored = sec;
+        note(s, "F\xF6rbindelsen fungerar via " + road.toLowerCase());
+      }
+    } else s.broken++;
+  }
+  for (const ship of s.freight) {
+    if (sec !== ship.arrival) continue;
+    const source = s.towns[ship.from], target = s.towns[1 - ship.from];
+    source.exports++;
+    target.food += ship.amount;
+    target.deliveries++;
+    if (sec >= s.tideAt) {
+      source.bonus += 6;
+      s.rescued++;
+    }
+  }
+  s.freight = s.freight.filter((o) => o.arrival > sec);
+  if (sec >= s.nextShipment && sec + 16 <= duration) {
+    s.nextShipment += 20;
+    if (!road) s.interrupted++;
+    else
+      s.towns.forEach((t, i) => {
+        const amount = t.focus === 2 ? 10 : 5;
+        if (t.food < 18 + amount || !t.people) return;
+        if (t.focus === 2) {
+          t.wood += 5;
+          t.bonus += 5;
+        }
+        t.food -= amount;
+        s.freight.push({ from: i, sent: sec, route: road, arrival: sec + 16, amount });
+      });
+  }
+  if (sec === duration || s.towns.some((t) => !t.people)) {
+    if (s.mode === "duel") {
+      s.winner = score(s, 0) === score(s, 1) ? -1 : Number(score(s, 1) > score(s, 0));
+      s.end = s.winner < 0 ? "Lika po\xE4ng" : settlements[s.winner] + " vinner";
+    } else {
+      const ok = road && s.rescued >= 4 && s.towns.every((t) => t.people >= 20 && t.food > 0) && s.broken <= 100 && s.lostStores <= maxLoss(s);
+      s.winner = ok ? 0 : 1;
+      s.end = ok ? "Kusten \xF6verlevde" : "F\xF6rs\xF6rjningen brast";
+    }
+    note(s, s.end);
+  }
+}
 export {
   Ai,
   BCOST,
@@ -3121,16 +3465,39 @@ export {
   VILLAGE_FEED,
   Villages,
   WARN_TICKS,
+  act,
+  actions,
+  buildTime,
   buildWorldGrid,
+  chapters,
+  cost,
+  createCoast,
+  duration,
   emptyGrid,
   evalMission,
   expand,
+  folkSkill,
   goalLine,
   isWaterAt,
+  jobs,
   makeCfg,
+  maxLoss,
+  memoryOf,
+  nextFlood,
+  note,
+  outlook,
+  projects,
+  protectedStore,
+  reason,
+  request,
   reseed,
   resetScatter,
   restore,
+  route,
+  score,
+  settlements,
   setupMission,
-  snapshot
+  snapshot,
+  stepCoast,
+  weekId
 };
