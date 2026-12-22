@@ -391,7 +391,7 @@ const stoneMats = {};
 function triplanar(m, scale) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uTri = { value: 1 / scale };
-    sh.vertexShader = 'uniform float uTri;\nvarying vec3 vTriP;\nvarying vec3 vTriN;\n' + sh.vertexShader.replace('#include <uv_vertex>', `
+    sh.vertexShader = 'uniform float uTri;\nattribute float aSnow;\nvarying float vSnowOK;\nvarying vec3 vTriP;\nvarying vec3 vTriN;\n' + sh.vertexShader.replace('#include <uv_vertex>', `
       #include <uv_vertex>
       {
         #ifdef USE_INSTANCING
@@ -399,7 +399,7 @@ function triplanar(m, scale) {
         #else
           vec3 tp = position;
         #endif
-        vTriP = tp; vTriN = normal;
+        vTriP = tp; vTriN = normal; vSnowOK = aSnow;
         vec3 an = abs(normal);
         vec2 tuv = an.x > 0.5 ? tp.zy : (an.y > 0.5 ? tp.xz : tp.xy);
         tuv *= uTri;
@@ -416,7 +416,7 @@ function triplanar(m, scale) {
           vAoMapUv = tuv;
         #endif
       }`);
-    sh.fragmentShader = 'varying vec3 vTriP;\nvarying vec3 vTriN;\n' + sh.fragmentShader
+    sh.fragmentShader = 'varying float vSnowOK;\nvarying vec3 vTriP;\nvarying vec3 vTriN;\n' + sh.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
         {
           float n1 = sin(vTriP.x * .9 + vTriP.y * .37) * sin(vTriP.z * .8 - vTriP.y * .53) * .5 + .5;
@@ -425,7 +425,7 @@ function triplanar(m, scale) {
           // smuts och fukt nedtill, kontaktskugga mot marken
           diffuseColor.rgb *= mix(.55, 1., smoothstep(0., 2.2, vTriP.y));
           // snö på krön och avsatser
-          float sn = smoothstep(.5, .85, vTriN.y) * (.8 + .2 * n2);
+          float sn = smoothstep(.5, .85, vTriN.y) * (.8 + .2 * n2) * vSnowOK;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.95, .96, .97) * (.94 + .06 * n2), sn);
           vSnow = sn;
         }`)
@@ -711,7 +711,10 @@ class Fort {
     let n = 0, nw = 0;
     for (let id = 0; id < this.N; id++) { const t = this.t[id]; if (t === WIN) nw++; else if (t) n++; }
     this.total = n + nw;
-    this.mesh = new THREE.InstancedMesh(cellGeo, stone, Math.max(1, n));
+    // snö bara på stenar som låg överst från början, inte på nya brottytor
+    this.geo = own(cellGeo.clone()); this.snowA = new Float32Array(Math.max(1, n));
+    this.geo.setAttribute('aSnow', new THREE.InstancedBufferAttribute(this.snowA, 1));
+    this.mesh = new THREE.InstancedMesh(this.geo, stone, Math.max(1, n));
     const lit = night ? Math.round(nw * 0.55) : 0;
     this.win = new THREE.InstancedMesh(winGeo, winMat, Math.max(1, nw));
     this.winLit = new THREE.InstancedMesh(winGeo, winLitMat, Math.max(1, lit));
@@ -727,7 +730,8 @@ class Fort {
         else { this.ii[id] = b; this.which[id] = 1; this.win.setMatrixAt(b++, m); }
       } else {
         this.ii[id] = a; this.mesh.setMatrixAt(a, m);
-        const v = rand(0.86, 1.06) * (t === TRIM ? 0.8 : t === BASE ? 0.8 : t === QUOIN ? (this.jOf(id) % 2 ? 1.22 : 1.08) : 1);
+        this.snowA[a] = (this.jOf(id) + 1 >= this.ny || !this.t[id + this.nx]) ? 1 : 0;
+        const v = rand(0.95, 1.03) * (t === TRIM ? 0.8 : t === BASE ? 0.8 : t === QUOIN ? (this.jOf(id) % 2 ? 1.22 : 1.08) : 1);
         tmpC.setHex(this.pal.tint).multiplyScalar(v);
         this.mesh.setColorAt(a++, tmpC);
       }
@@ -858,7 +862,9 @@ function topple(f, p, jw) {
   const pv = new THREE.Vector3(), m = new THREE.Matrix4();
   groups.forEach((ids, gi) => {
     if (!ids.length) return;
-    const im = new THREE.InstancedMesh(cellGeo, f.mesh.material, ids.length);
+    const cg = own(cellGeo.clone()), cs = new Float32Array(ids.length); ids.forEach((id, n) => { cs[n] = f.snowA[f.ii[id]] || 0; });
+    cg.setAttribute('aSnow', new THREE.InstancedBufferAttribute(cs, 1));
+    const im = new THREE.InstancedMesh(cg, f.mesh.material, ids.length);
     im.castShadow = im.receiveShadow = true; im.frustumCulled = false; im.layers.enable(1);
     const cols = [], c0 = new THREE.Vector3();
     ids.forEach((id, n) => { f.center(id, pv); c0.add(pv); m.makeTranslation(pv.x, pv.y, pv.z); im.setMatrixAt(n, m); f.colorOf(id, tmpC); im.setColorAt(n, tmpC); cols.push(tmpC.clone()); });
@@ -867,11 +873,11 @@ function topple(f, p, jw) {
     // oregelbundna brottstenar längs underkanten så att brottet inte följer rutnätet
     const set = new Set(ids), edge = ids.filter((id) => !set.has(id - f.nx));
     if (edge.length && debris.geos) {
-      const bs = new THREE.InstancedMesh(debris.geos[0], debrisMat(f.pal.tex), edge.length * 2); bs.castShadow = true; own(bs);
+      const bs = new THREE.InstancedMesh(debris.geos[gi % 3], debrisMat(f.pal.tex), edge.length * 3); bs.castShadow = true; own(bs);
       let q = 0;
-      for (const id of edge) for (let t = 0; t < 2; t++) {
-        f.center(id, pv); dummy.position.set(pv.x + rand(-0.25, 0.25), pv.y - CELL * rand(0.45, 0.7), pv.z + rand(-0.25, 0.25));
-        dummy.rotation.set(rand(0, 6), rand(0, 6), rand(0, 6)); dummy.scale.set(rand(0.25, 0.45), rand(0.3, 0.55), rand(0.25, 0.45)); dummy.updateMatrix();
+      for (const id of edge) for (let t = 0; t < 3; t++) {
+        f.center(id, pv); dummy.position.set(pv.x + rand(-0.4, 0.4), pv.y - CELL * rand(0.35, 0.65), pv.z + rand(-0.4, 0.4));
+        dummy.rotation.set(rand(0, 6), rand(0, 6), rand(0, 6)); dummy.scale.set(rand(0.4, 0.7), rand(0.35, 0.6), rand(0.4, 0.7)); dummy.updateMatrix();
         bs.setMatrixAt(q, dummy.matrix); f.colorOf(id, tmpC); bs.setColorAt(q++, tmpC);
       }
       grp.add(bs);
@@ -949,9 +955,9 @@ function shatterChunk(c) {
     if (Math.random() < prob) {
       const v = new THREE.Vector3().crossVectors(omega, pv.clone().sub(center)).multiplyScalar(0.55).add(base.clone().multiplyScalar(0.5));
       const big = Math.random() < 0.08;
-      debris.spawn(pv.x, Math.max(0.4, pv.y), pv.z, v.x + rand(-2.5, 2.5), Math.min(5, Math.abs(v.y) * 0.4) + rand(0.5, 4), v.z + rand(-2.5, 2.5), c.cols[i], big ? rand(1.6, 2.3) : rand(0.8, 1.3));
+      debris.spawn(pv.x, Math.max(0.4, pv.y), pv.z, v.x + rand(-2.5, 2.5), Math.min(5, Math.abs(v.y) * 0.4) + rand(0.5, 4), v.z + rand(-2.5, 2.5), c.cols[i], big ? rand(1.1, 1.5) : rand(0.7, 1.1));
     }
-    if (i % 13 === 0) SMOKE.emit(pv.x, Math.max(0.5, pv.y), pv.z, rand(-2.5, 2.5), rand(0.5, 3), rand(-2.5, 2.5), rand(2.5, 4.5), 0.88, 0.86, 0.83, rand(2, 3.5), { grow: 1.5, drag: 1, a: 0.42 });
+    if (i % 13 === 0) SMOKE.emit(pv.x, Math.max(0.5, pv.y), pv.z, rand(-2.5, 2.5), rand(0.5, 3), rand(-2.5, 2.5), rand(2.5, 4.5), SK.night ? 0.4 : 0.88, SK.night ? 0.4 : 0.86, SK.night ? 0.42 : 0.83, rand(2, 3.5), { grow: 1.5, drag: 1, a: 0.42 });
   }
   if (ln) land.divideScalar(ln); else land.copy(center);
   land.y = Math.max(1, land.y);
@@ -979,6 +985,26 @@ const MANMATS = {
   rest: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }),
   metal: new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.85, roughness: 0.38, side: THREE.DoubleSide }),
 };
+// Tygväv och ringbrynja som fin relief i skuggningen, tonas bort när mönstret blir för litet för att synas
+function fabricBump(m, kind) {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'varying vec3 vLP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vLP = transformed;');
+    sh.fragmentShader = 'varying vec3 vLP;\nvec3 pnArb2(vec3 sp, vec3 sn, vec2 dH, float fd){vec3 sx=normalize(dFdx(sp)),sy=normalize(dFdy(sp));vec3 r1=cross(sy,sn),r2=cross(sn,sx);float det=dot(sx,r1)*fd;vec3 g=sign(det)*(dH.x*r1+dH.y*r2);return normalize(abs(det)*sn-g);}\n' +
+      sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      {
+        ${kind === 'cloth'
+          ? 'float F = 900.; vec3 q = vLP * F; float h = sin(q.y) * .5 + sin(q.x + q.z) * .5 + .35 * sin((vLP.x - vLP.y + vLP.z) * 140.); float amt = .9;'
+          : 'float F = 700.; vec3 q = vLP * F; float h = abs(sin(q.y + sin(q.x + q.z) * 1.6)) * abs(sin(q.x + q.z)); float amt = (vColor.g < .45 && abs(vColor.r - vColor.b) < .1) ? 3. : 0.;'}
+        float fw = length(fwidth(q)); float fade = 1. - smoothstep(.6, 1.8, fw);
+        vec2 dH = vec2(dFdx(h), dFdy(h)) * fade * amt * .02;
+        normal = pnArb2(-vViewPosition, normal, dH, faceDirection);
+        diffuseColor.rgb *= 1. - fade * amt * .1 * (1. - h);
+      }`);
+  };
+  m.customProgramCacheKey = () => 'fab' + kind;
+  return m;
+}
+fabricBump(MANMATS.cloth, 'cloth'); fabricBump(MANMATS.metal, 'mail');
 const batches = {};
 class ManBatch {
   constructor(kind, cap) {
@@ -1126,6 +1152,18 @@ let hitCam = null, hitCamCd = 0, camOv = null;
 const camPos = new THREE.Vector3(30, 16, -10), camLook = new THREE.Vector3(0, 10, -44);
 const PIV = new THREE.Vector3();
 function own(x) { disposables.push(x); return x; }
+// kantig sten: många små ytor, ojämn form, platt undersida
+function rockGeo(seed) {
+  const r = mulberry(seed * 131 + 7), g = new THREE.IcosahedronGeometry(0.5, 1), P = g.attributes.position, h = new Map();
+  const sx = 0.8 + r() * 0.4, sy = 0.55 + r() * 0.3, sz = 0.75 + r() * 0.35;
+  for (let i = 0; i < P.count; i++) {
+    const key = P.getX(i).toFixed(3) + P.getY(i).toFixed(3) + P.getZ(i).toFixed(3);
+    if (!h.has(key)) h.set(key, 0.72 + r() * 0.42);
+    const d = h.get(key);
+    P.setXYZ(i, P.getX(i) * d * sx, Math.max(-0.22, P.getY(i) * d) * sy, P.getZ(i) * d * sz);
+  }
+  g.computeVertexNormals(); return g;
+}
 function clearLevel() {
   scene.remove(levelGroup);
   for (const d of disposables) { try { d.dispose(); } catch (e) {} }
@@ -2113,8 +2151,7 @@ function loadFail(msg) {
   await loadModels();
   for (const k of ['soldier', 'king', 'cannon', 'rubble']) if (!MODELS[k]) throw new Error('saknar ' + k);
   initMen();
-  const rg = []; MODELS.rubble && MODELS.rubble.traverse((o) => { if (o.isMesh) rg.push(o.geometry); });
-  debris.init(rg.length ? rg : [new THREE.BoxGeometry(1, 1, 1)]);
+  debris.init([rockGeo(1), rockGeo(2), rockGeo(3)]);
   if (save.quality === 'low') setQuality('low');
   await startPreview();
   loadedOnce = true;
