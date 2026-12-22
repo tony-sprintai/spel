@@ -263,7 +263,7 @@ const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.5, 0.92);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 let useBloom = true;
-const U = { scale: { value: 800 }, time: { value: 0 }, res: { value: new THREE.Vector2(1, 1) }, cam: { value: new THREE.Vector2(0.1, 1000) } };
+const U = { smk: { value: 1 }, scale: { value: 800 }, time: { value: 0 }, res: { value: new THREE.Vector2(1, 1) }, cam: { value: new THREE.Vector2(0.1, 1000) } };
 // Djupbild av borgar och mark i halv upplösning, så att rök tonar mjukt mot väggar i stället för att klippas rakt.
 const depthRT = new THREE.WebGLRenderTarget(256, 256, { depthBuffer: true, depthTexture: new THREE.DepthTexture(256, 256) });
 U.depth = { value: depthRT.depthTexture };
@@ -283,7 +283,7 @@ function resize() {
   camera.updateProjectionMatrix();
   U.scale.value = h * DPR / (2 * Math.tan(camera.fov * Math.PI / 360));
   U.res.value.set(w * DPR, h * DPR); U.cam.value.set(camera.near, camera.far);
-  depthRT.setSize(Math.max(2, Math.round(w * DPR / 2)), Math.max(2, Math.round(h * DPR / 2)));
+  depthRT.setSize(Math.max(2, Math.round(w * DPR * 0.75)), Math.max(2, Math.round(h * DPR * 0.75)));
 }
 addEventListener('resize', resize);
 resize();
@@ -387,6 +387,8 @@ async function setSky(name, tok) {
   stars.visible = moon.visible = !!SK.night;
   moon.position.set(-70, 130, -420); moon.lookAt(0, 0, 0);
   bloom.strength = SK.night ? 0.8 : 0.45;
+  // rök i mörker lyses inte upp av solen: dämpa den så att den inte blir kritvit
+  U.smk.value = SK.night ? 0.42 : name === 'dusk' ? 0.85 : 1;
 }
 
 /* ================= Material ================= */
@@ -395,13 +397,23 @@ const stoneMats = {};
 function triplanar(m, scale) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uTri = { value: 1 / scale };
-    sh.vertexShader = 'uniform float uTri;\nattribute float aSnow;\nvarying float vSnowOK;\nvarying vec3 vTriP;\nvarying vec3 vTriN;\n' + sh.vertexShader.replace('#include <uv_vertex>', `
+    sh.vertexShader = 'uniform float uTri;\nattribute float aSnow;\nattribute float aNb;\nvarying float vSnowOK;\nvarying vec3 vTriP;\nvarying vec3 vTriN;\n' + sh.vertexShader.replace('#include <uv_vertex>', `
       #include <uv_vertex>
+      vec3 pE = position;
+      #ifdef FORT
+      {
+        // sidor mot en grannsten tas bort, och yttersidorna växer en aning i sitt eget plan,
+        // så att inga glipor eller kanter syns mellan stenarna
+        int nb = int(aNb + .5);
+        int bi = normal.x > .5 ? 0 : normal.x < -.5 ? 1 : normal.y > .5 ? 2 : normal.y < -.5 ? 3 : normal.z > .5 ? 4 : 5;
+        pE = ((nb >> bi) & 1) == 1 ? vec3(0.) : position * (1. + .006 * (1. - abs(normal)));
+      }
+      #endif
       {
         #ifdef USE_INSTANCING
-          vec3 tp = (instanceMatrix * vec4(position, 1.0)).xyz;
+          vec3 tp = (instanceMatrix * vec4(pE, 1.0)).xyz;
         #else
-          vec3 tp = position;
+          vec3 tp = pE;
         #endif
         vTriP = tp; vTriN = normal; vSnowOK = aSnow;
         #if defined(ROCK) && defined(USE_INSTANCING)
@@ -422,7 +434,7 @@ function triplanar(m, scale) {
         #ifdef USE_AOMAP
           vAoMapUv = tuv;
         #endif
-      }`);
+      }`).replace('#include <begin_vertex>', '#include <begin_vertex>\n#ifdef FORT\n transformed = pE;\n#endif');
     sh.fragmentShader = 'varying float vSnowOK;\nvarying vec3 vTriP;\nvarying vec3 vTriN;\n' + sh.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
         {
@@ -438,7 +450,7 @@ function triplanar(m, scale) {
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.95, .96, .97) * (.94 + .06 * n2), sn);
           vSnow = sn;
         }`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, .75, vSnow);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 1., vSnow);')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n normal = normalize(mix(normal, nonPerturbedNormal, vSnow * .9));')
       .replace('void main() {', 'float vSnow = 0.;\nvoid main() {');
   };
@@ -449,6 +461,7 @@ function stoneMat(key, tint) {
   const k = key + tint;
   if (stoneMats[k]) return stoneMats[k];
   const m = new THREE.MeshStandardMaterial({ map: tex(key + '_d', true), normalMap: tex(key + '_n'), roughnessMap: tex(key + '_a'), aoMap: tex(key + '_a'), aoMapIntensity: 0.7, color: tint, roughness: 1, metalness: 0, normalScale: new THREE.Vector2(1.2, 1.2) });
+  m.defines = { FORT: '' };
   return (stoneMats[k] = triplanar(m, 2.4));
 }
 const ROCKCOL = { basalt: 0x514a42, copper: 0x8d7d6c, grey: 0x887f6a, moss: 0x4e4430, red: 0x744e35, rough: 0xab876a, sand: 0xaf9777, slate: 0x8a7d65, stone: 0xa2917a, wood: 0x72675c };
@@ -506,14 +519,14 @@ class Sprites {
     const vs = `attribute vec3 aColor;attribute float aSize,aAlpha,aFrame,aRot;uniform float uScale;varying vec3 vC;varying float vA,vF,vR,vZ,vS;
       void main(){vC=aColor;vA=aAlpha;vF=aFrame;vR=aRot;vec4 mv=modelViewMatrix*vec4(position,1.);vZ=-mv.z;vS=max(aSize*.5,.3);gl_PointSize=min(aSize*uScale/max(-mv.z,.6),500.);
         float pull=clamp(-mv.z-1.,0.,aSize*.5);mv.xyz+=normalize(-mv.xyz)*pull;vA*=smoothstep(1.2,4.5,-mv.z);gl_Position=projectionMatrix*mv;}`;
-    const head = '#include <packing>\nuniform sampler2D uTex,uDepth;uniform vec2 uRes,uCam;varying vec3 vC;varying float vA,vF,vR,vZ,vS;float sf1(vec2 o){float zs=-perspectiveDepthToViewZ(texture2D(uDepth,(gl_FragCoord.xy+o)/uRes).x,uCam.x,uCam.y);return clamp((zs-vZ+vS*.6)/vS,0.,1.);}float soft(){return .25*(sf1(vec2(-1.5,-1.5))+sf1(vec2(1.5,-1.5))+sf1(vec2(-1.5,1.5))+sf1(vec2(1.5,1.5)));}';
+    const head = '#include <packing>\nuniform sampler2D uTex,uDepth;uniform vec2 uRes,uCam;uniform float uSmk;varying vec3 vC;varying float vA,vF,vR,vZ,vS;float sf1(vec2 o){float zs=-perspectiveDepthToViewZ(texture2D(uDepth,(gl_FragCoord.xy+o)/uRes).x,uCam.x,uCam.y);return smoothstep(0.,1.,(zs-vZ+vS*.5)/(vS*1.6));}float soft(){return .25*(sf1(vec2(-1.5,-1.5))+sf1(vec2(1.5,-1.5))+sf1(vec2(-1.5,1.5))+sf1(vec2(1.5,1.5)));}';
     const uvc = 'vec2 pc=gl_PointCoord-.5;float c=cos(vR),s=sin(vR);pc=vec2(c*pc.x-s*pc.y,s*pc.x+c*pc.y);if(abs(pc.x)>.5||abs(pc.y)>.5)discard;vec2 uv=(pc+.5+vec2(mod(vF,4.),floor(vF/4.)))/4.;uv.y=1.-uv.y;vec4 t=texture2D(uTex,uv);';
     const fs = mode === 'smoke'
-      ? head + `void main(){${uvc}float a=t.a*vA*(1.-smoothstep(.3,.5,length(pc)))*soft();if(a<.01)discard;gl_FragColor=vec4(t.rgb*vC,a);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}`
+      ? head + `void main(){${uvc}float a=t.a*vA*(1.-smoothstep(.3,.5,length(pc)))*soft();if(a<.01)discard;gl_FragColor=vec4(t.rgb*vC*uSmk,a);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}`
       : mode === 'fire'
         ? head + `void main(){${uvc}float a=t.a*vA*soft();if(a<.01)discard;vec3 col=mix(vec3(.85,.22,.03),vec3(1.,.62,.24),a*a)*vC;gl_FragColor=vec4(col*1.25,a);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}`
         : 'varying vec3 vC;varying float vA,vF,vR,vZ,vS;void main(){float d=length(gl_PointCoord-.5);float a=(1.-smoothstep(0.,.5,d));a*=a*vA;if(a<.01)discard;gl_FragColor=vec4(vC*2.,a);}';
-    this.mat = new THREE.ShaderMaterial({ uniforms: { uScale: U.scale, uTex: { value: null }, uDepth: U.depth, uRes: U.res, uCam: U.cam }, vertexShader: vs, fragmentShader: fs, transparent: true, depthWrite: false, blending: mode === 'smoke' ? THREE.NormalBlending : THREE.AdditiveBlending });
+    this.mat = new THREE.ShaderMaterial({ uniforms: { uScale: U.scale, uTex: { value: null }, uDepth: U.depth, uRes: U.res, uCam: U.cam, uSmk: U.smk }, vertexShader: vs, fragmentShader: fs, transparent: true, depthWrite: false, blending: mode === 'smoke' ? THREE.NormalBlending : THREE.AdditiveBlending });
     this.pts = new THREE.Points(g, this.mat); this.pts.frustumCulled = false; this.pts.renderOrder = mode === 'smoke' ? 2 : 3; scene.add(this.pts);
   }
   emit(x, y, z, vx, vy, vz, size, r, g, b, life, o) {
@@ -676,7 +689,8 @@ function floorAt(x, y, z) {
 const SOLID = 1, TRIM = 2, WIN = 3, BASE = 4, QUOIN = 5;
 const rkV = new THREE.Vector3();
 let ROCKGEO = null, BOULDERS = [];
-const cellGeo = new THREE.BoxGeometry(CELL * 1.006, CELL * 1.006, CELL * 1.006);
+const cellGeo = new THREE.BoxGeometry(CELL, CELL, CELL);
+const NBD = (f) => [1, -1, f.nx, -f.nx, f.nx * f.ny, -f.nx * f.ny];
 const winGeo = new THREE.BoxGeometry(CELL * 0.8, CELL, CELL * 0.8);
 class Fort {
   constructor(nx, ny, nz, x0, y0, z0, pal, group, mine) {
@@ -735,6 +749,7 @@ class Fort {
     // snö bara på stenar som låg överst från början, inte på nya brottytor
     this.geo = own(cellGeo.clone()); this.snowA = new Float32Array(Math.max(1, n));
     this.geo.setAttribute('aSnow', new THREE.InstancedBufferAttribute(this.snowA, 1));
+    this.nbA = new Float32Array(Math.max(1, n)); this.geo.setAttribute('aNb', new THREE.InstancedBufferAttribute(this.nbA, 1));
     this.mesh = new THREE.InstancedMesh(this.geo, stone, Math.max(1, n));
     const lit = night ? Math.round(nw * 0.55) : 0;
     this.win = new THREE.InstancedMesh(winGeo, winMat, Math.max(1, nw));
@@ -757,6 +772,7 @@ class Fort {
       } else {
         this.ii[id] = a; this.mesh.setMatrixAt(a, m);
         this.snowA[a] = (this.jOf(id) + 1 >= this.ny || !this.t[id + this.nx]) ? 1 : 0;
+        this.nbA[a] = this.nbMask(id);
         const v = 1 * (t === TRIM ? 0.8 : t === BASE ? 0.8 : t === QUOIN ? (this.jOf(id) % 2 ? 1.22 : 1.08) : 1);
         tmpC.setHex(this.pal.tint).multiplyScalar(v);
         this.mesh.setColorAt(a++, tmpC);
@@ -768,6 +784,14 @@ class Fort {
     for (const p of this.parts) { p.orig = new Int32Array(p.h + 1); p.rem = new Int32Array(p.h + 1); }
     for (let id = 0; id < this.N; id++) { const pi = this.part[id]; if (pi >= 0 && this.t[id]) { const j = this.jOf(id), p = this.parts[pi]; if (j <= p.h) { p.orig[j]++; p.rem[j]++; } } }
   }
+  // vilka av sex grannar som är hel sten (bit 0..5 = +x -x +y -y +z -z)
+  nbMask(id, ok) {
+    const i = this.iOf(id), j = this.jOf(id), k = this.kOf(id), inb = [i < this.nx - 1, i > 0, j < this.ny - 1, j > 0, k < this.nz - 1, k > 0], D = NBD(this);
+    let m = 0;
+    for (let b = 0; b < 6; b++) { const o = id + D[b]; if (inb[b] && (ok ? ok(o) : (this.t[o] && this.t[o] !== WIN && this.rkOf[o] < 0))) m |= 1 << b; }
+    return m;
+  }
+  nbRefresh(id) { const D = NBD(this); for (let b = 0; b < 6; b++) { const o = id + D[b]; if (o >= 0 && o < this.N && this.t[o] && !this.which[o]) this.nbA[this.ii[o]] = this.nbMask(o); } this.nbDirty = true; }
   meshOf(id) { return this.which[id] === 2 ? this.winLit : this.which[id] === 1 ? this.win : this.mesh; }
   colorOf(id, c) {
     if (this.which[id]) return c.setHex(0x3a3a3a);
@@ -782,13 +806,14 @@ class Fort {
     dummy.position.set(rkV.x + dx * o + rand(-0.05, 0.05), rkV.y + dy * o + rand(-0.05, 0.05), rkV.z + dz * o + rand(-0.05, 0.05));
     dummy.rotation.set(rand(0, 6.28), rand(0, 6.28), rand(0, 6.28));
     dummy.scale.set(CELL * rand(1.2, 1.45), CELL * rand(1.15, 1.4), CELL * rand(1.2, 1.45)); dummy.updateMatrix();
-    this.mesh.setMatrixAt(this.ii[id], ZERO);
+    this.mesh.setMatrixAt(this.ii[id], ZERO); this.nbRefresh(id);
     this.rk.setMatrixAt(q, dummy.matrix); this.colorOf(id, tmpC); this.rk.setColorAt(q, tmpC.multiplyScalar(rand(0.85, 1.05)));
     this.rkDirty = true;
   }
   kill(id) {
     if (!this.t[id]) return false;
     this.t[id] = 0; this.removed++;
+    this.nbRefresh(id);
     this.meshOf(id).setMatrixAt(this.ii[id], ZERO);
     if (this.rkOf[id] >= 0) { this.rk.setMatrixAt(this.rkOf[id], ZERO); this.rkFree.push(this.rkOf[id]); this.rkOf[id] = -1; this.rkDirty = true; }
     if (!this.noRocks) {
@@ -804,7 +829,7 @@ class Fort {
     if (pi >= 0) { const p = this.parts[pi], j = this.jOf(id); if (j <= p.h) p.rem[j]--; this.checkParts = true; }
     this.dirty = true; return true;
   }
-  flush() { for (const m of [this.mesh, this.win, this.winLit]) m.instanceMatrix.needsUpdate = true; if (this.rkDirty) { this.rkDirty = false; this.rk.instanceMatrix.needsUpdate = true; this.rk.instanceColor.needsUpdate = true; } }
+  flush() { for (const m of [this.mesh, this.win, this.winLit]) m.instanceMatrix.needsUpdate = true; if (this.nbDirty) { this.nbDirty = false; this.geo.attributes.aNb.needsUpdate = true; } if (this.rkDirty) { this.rkDirty = false; this.rk.instanceMatrix.needsUpdate = true; this.rk.instanceColor.needsUpdate = true; } }
   explode(x, y, z, r, power, dirHint) {
     const ci = (x - this.x0) / CELL - 0.5, cj = (y - this.y0) / CELL - 0.5, ck = (z - this.z0) / CELL - 0.5, R = Math.ceil(r + 1);
     const ids = [];
@@ -912,6 +937,7 @@ function topple(f, p, jw) {
     if (!ids.length) return;
     const cg = own(cellGeo.clone()), cs = new Float32Array(ids.length); ids.forEach((id, n) => { cs[n] = f.snowA[f.ii[id]] || 0; });
     cg.setAttribute('aSnow', new THREE.InstancedBufferAttribute(cs, 1));
+    const cnb = new Float32Array(ids.length); cg.setAttribute('aNb', new THREE.InstancedBufferAttribute(cnb, 1));
     const im = new THREE.InstancedMesh(cg, f.mesh.material, ids.length);
     im.castShadow = im.receiveShadow = true; im.frustumCulled = false; im.layers.enable(1);
     const cols = [], c0 = new THREE.Vector3();
@@ -919,15 +945,17 @@ function topple(f, p, jw) {
     c0.divideScalar(ids.length);
     const grp = new THREE.Group(); grp.matrixAutoUpdate = false; grp.add(im); levelGroup.add(grp); own(im);
     // oregelbundna brottstenar längs underkanten så att brottet inte följer rutnätet
-    const set = new Set(ids), nxy = f.nx * f.ny, rocks = [], idxOf = new Map(ids.map((id, n) => [id, n]));
+    const set = new Set(ids), hid = new Set(), nxy = f.nx * f.ny, rocks = [], idxOf = new Map(ids.map((id, n) => [id, n]));
     for (const id of ids) {
       const i = f.iOf(id), j = f.jOf(id), k = f.kOf(id);
       const nb = [[i > 0, -1, -1, 0, 0], [i < f.nx - 1, 1, 1, 0, 0], [j > 0, -f.nx, 0, -1, 0], [j < f.ny - 1, f.nx, 0, 1, 0], [k > 0, -nxy, 0, 0, -1], [k < f.nz - 1, nxy, 0, 0, 1]];
       let done = false;
       for (const [ok, d, dx2, dy2, dz2] of nb) if (ok && f.t[id + d] && !set.has(id + d)) { rocks.push([id, dx2, dy2, dz2]); done = true; break; }
       if (!done && f.rkOf[id] >= 0) { rocks.push([id, 0, 0, 0, f.rkOf[id]]); done = true; }
-      if (done) { const n = idxOf.get(id); f.center(id, pv); m.makeScale(0.55, 0.55, 0.55).setPosition(pv); im.setMatrixAt(n, m); }
+      if (done) { const n = idxOf.get(id); im.setMatrixAt(n, ZERO); hid.add(id); }
     }
+    // stenarna i brottet döljs helt (stenen ovanpå täcker), så granmaskerna räknas mot det som syns
+    ids.forEach((id, n) => { cnb[n] = hid.has(id) ? 0 : f.nbMask(id, (o) => set.has(o) && !hid.has(o)); });
     if (rocks.length) {
       const bs = new THREE.InstancedMesh(ROCKGEO, breakMat(f.pal.tex), rocks.length * 2); bs.castShadow = true; own(bs);
       let q = 0;
@@ -1216,7 +1244,7 @@ const camPos = new THREE.Vector3(30, 16, -10), camLook = new THREE.Vector3(0, 10
 const PIV = new THREE.Vector3();
 function own(x) { disposables.push(x); return x; }
 // kantig sten: många små ytor, ojämn form, platt undersida
-function rockGeo(seed, det = 1) {
+function rockGeo(seed, det = 1, soft = 0.55) {
   const r = mulberry(seed * 131 + 7), g = new THREE.IcosahedronGeometry(0.5, det), P = g.attributes.position, h = new Map();
   const sx = 0.8 + r() * 0.4, sy = 0.55 + r() * 0.3, sz = 0.75 + r() * 0.35;
   for (let i = 0; i < P.count; i++) {
@@ -1229,7 +1257,7 @@ function rockGeo(seed, det = 1) {
   // hälften mjuk, hälften kantig: huggen sten i stället för slipad kristall
   const N = g.attributes.normal, acc = new Map(), kf = (i) => P.getX(i).toFixed(3) + P.getY(i).toFixed(3) + P.getZ(i).toFixed(3);
   for (let i = 0; i < P.count; i++) { const kk = kf(i), a = acc.get(kk) || [0, 0, 0]; a[0] += N.getX(i); a[1] += N.getY(i); a[2] += N.getZ(i); acc.set(kk, a); }
-  for (let i = 0; i < P.count; i++) { const a = acc.get(kf(i)), l = Math.hypot(a[0], a[1], a[2]) || 1; const x = N.getX(i) * 0.45 + a[0] / l * 0.55, y = N.getY(i) * 0.45 + a[1] / l * 0.55, z = N.getZ(i) * 0.45 + a[2] / l * 0.55, m = Math.hypot(x, y, z); N.setXYZ(i, x / m, y / m, z / m); }
+  for (let i = 0; i < P.count; i++) { const a = acc.get(kf(i)), l = Math.hypot(a[0], a[1], a[2]) || 1; const hs = 1 - soft, x = N.getX(i) * hs + a[0] / l * soft, y = N.getY(i) * hs + a[1] / l * soft, z = N.getZ(i) * hs + a[2] / l * soft, m = Math.hypot(x, y, z); N.setXYZ(i, x / m, y / m, z / m); }
   return g;
 }
 function clearLevel() {
@@ -1987,11 +2015,12 @@ function updateEnemies(dt) {
 }
 
 function updateCamera(dt, rdt) {
-  const yawC = aimYaw * 0.75, cy = Math.cos(yawC), sy = Math.sin(yawC);
+  // Kameran står bakom kanonen i siktets riktning (aimDir: x = +sin, z = -cos), så att målet och banan alltid syns.
+  const yawC = aimYaw * 0.85, cy = Math.cos(yawC), sy = Math.sin(yawC);
   const lookY = def ? Math.max(0.6, def.keepH * CELL * 0.42 - PIV.y + 1.5) : 1;
-  let tp = new THREE.Vector3(PIV.x + sy * 6.6, PIV.y + 3.0, PIV.z + cy * 6.6);
-  const yawL = aimYaw * 0.4;
-  let tl = new THREE.Vector3(PIV.x - Math.sin(yawL) * 42, PIV.y + lookY * 0.55 + aimPitch * 2.5, PIV.z - Math.cos(yawL) * 42);
+  let tp = new THREE.Vector3(PIV.x - sy * 6.6, PIV.y + 3.0, PIV.z + cy * 6.6);
+  const yawL = yawC;
+  let tl = new THREE.Vector3(PIV.x + Math.sin(yawL) * 42, PIV.y + lookY * 0.55 + aimPitch * 2.5, PIV.z - Math.cos(yawL) * 42);
   if (state === 'intro') {
     introT += rdt;
     const k = clamp(introT / 3.4, 0, 1), e = k * k * (3 - 2 * k);
@@ -2221,7 +2250,7 @@ function loadFail(msg) {
   for (const k of ['soldier', 'king', 'cannon', 'rubble']) if (!MODELS[k]) throw new Error('saknar ' + k);
   initMen();
   ROCKGEO = rockGeo(5); ROCKGEO.scale(1, 1.3, 1);
-  BOULDERS = [11, 12, 13].map((k) => { const g = rockGeo(k, 2), n = g.attributes.position.count; g.setAttribute('aSnow', new THREE.BufferAttribute(new Float32Array(n).fill(1), 1)); return g; });
+  BOULDERS = [11, 12, 13].map((k) => { const g = rockGeo(k, 3, 0.92), n = g.attributes.position.count; g.setAttribute('aSnow', new THREE.BufferAttribute(new Float32Array(n).fill(1), 1)); return g; });
   debris.init([rockGeo(1), rockGeo(2), rockGeo(3)]);
   if (save.quality === 'low') setQuality('low');
   await startPreview();
